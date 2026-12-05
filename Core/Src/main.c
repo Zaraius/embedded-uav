@@ -1,17 +1,17 @@
 /* USER CODE BEGIN Header */
 /**
   ******************************************************************************
-  * @file           : main.c
-  * @brief          : Main program body
+- @file           : main.c
+- @brief          : Main program body
   ******************************************************************************
-  * @attention
+- @attention
   *
-  * Copyright (c) 2026 STMicroelectronics.
-  * All rights reserved.
+- Copyright (c) 2026 STMicroelectronics.
+- All rights reserved.
   *
-  * This software is licensed under terms that can be found in the LICENSE file
-  * in the root directory of this software component.
-  * If no LICENSE file comes with this software, it is provided AS-IS.
+- This software is licensed under terms that can be found in the LICENSE file
+- in the root directory of this software component.
+- If no LICENSE file comes with this software, it is provided AS-IS.
   *
   ******************************************************************************
   */
@@ -31,7 +31,12 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+// Define 8-bit shifted addresses (using default SA0 High values)
+#define LSM6DSO_ADDR  (0x6B << 1)
+#define LIS3MDL_ADDR  (0x1E << 1)
+#define LPS22DF_ADDR  (0x5D << 1)
 
+#define WHO_AM_I_REG  0x0F
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -51,7 +56,29 @@ TIM_HandleTypeDef htim3;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
+uint8_t id_lsm6dso = 0;
+uint8_t id_lis3mdl = 0;
+uint8_t id_lps22df = 0;
 
+uint8_t ctrl_val = 0x40; // 104 Hz Output Data Rate
+volatile uint8_t accel_raw[6];
+volatile int16_t accel_x;
+volatile int16_t accel_y;
+volatile int16_t accel_z;
+
+uint8_t mag_mode = 0x00; // Continuous conversion mode
+uint8_t mag_raw[6];
+
+volatile int16_t mag_x;
+volatile int16_t mag_y;
+volatile int16_t mag_z;
+
+uint8_t baro_cfg = 0x18; // 25 Hz ODR
+uint8_t baro_raw[5];
+int32_t raw_press;
+volatile float pressure_hpa;
+int16_t raw_temp;
+volatile float temp_c;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -63,7 +90,10 @@ static void MX_TIM2_Init(void);
 static void MX_TIM3_Init(void);
 static void MX_USART2_UART_Init(void);
 /* USER CODE BEGIN PFP */
-
+static void Read_Sensor_IDs(void);
+static void Read_LSM6DSO_Accel(void);
+static void Read_LIS3MDL_Mag(void);
+static void Read_LPS22DF_Baro(void);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -72,13 +102,14 @@ static void MX_USART2_UART_Init(void);
 /* USER CODE END 0 */
 
 /**
-  * @brief  The application entry point.
-  * @retval int
+- @brief  The application entry point.
+- @retval int
   */
 int main(void)
 {
 
   /* USER CODE BEGIN 1 */
+
 
   /* USER CODE END 1 */
 
@@ -106,6 +137,7 @@ int main(void)
   MX_TIM3_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
+  // Read 1 byte from register 0x0F (1-byte register address size)
 
   /* USER CODE END 2 */
 
@@ -119,7 +151,10 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-
+    Read_Sensor_IDs();
+    Read_LSM6DSO_Accel();
+    Read_LIS3MDL_Mag();
+    Read_LPS22DF_Baro();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -128,8 +163,8 @@ int main(void)
 }
 
 /**
-  * @brief System Clock Configuration
-  * @retval None
+- @brief System Clock Configuration
+- @retval None
   */
 void SystemClock_Config(void)
 {
@@ -142,7 +177,7 @@ void SystemClock_Config(void)
   __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE3);
 
   /** Initializes the RCC Oscillators according to the specified parameters
-  * in the RCC_OscInitTypeDef structure.
+- in the RCC_OscInitTypeDef structure.
   */
   RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
   RCC_OscInitStruct.HSIState = RCC_HSI_ON;
@@ -175,9 +210,9 @@ void SystemClock_Config(void)
 }
 
 /**
-  * @brief I2C1 Initialization Function
-  * @param None
-  * @retval None
+- @brief I2C1 Initialization Function
+- @param None
+- @retval None
   */
 static void MX_I2C1_Init(void)
 {
@@ -209,9 +244,9 @@ static void MX_I2C1_Init(void)
 }
 
 /**
-  * @brief TIM1 Initialization Function
-  * @param None
-  * @retval None
+- @brief TIM1 Initialization Function
+- @param None
+- @retval None
   */
 static void MX_TIM1_Init(void)
 {
@@ -284,9 +319,9 @@ static void MX_TIM1_Init(void)
 }
 
 /**
-  * @brief TIM2 Initialization Function
-  * @param None
-  * @retval None
+- @brief TIM2 Initialization Function
+- @param None
+- @retval None
   */
 static void MX_TIM2_Init(void)
 {
@@ -333,9 +368,9 @@ static void MX_TIM2_Init(void)
 }
 
 /**
-  * @brief TIM3 Initialization Function
-  * @param None
-  * @retval None
+- @brief TIM3 Initialization Function
+- @param None
+- @retval None
   */
 static void MX_TIM3_Init(void)
 {
@@ -394,9 +429,9 @@ static void MX_TIM3_Init(void)
 }
 
 /**
-  * @brief USART2 Initialization Function
-  * @param None
-  * @retval None
+- @brief USART2 Initialization Function
+- @param None
+- @retval None
   */
 static void MX_USART2_UART_Init(void)
 {
@@ -427,9 +462,9 @@ static void MX_USART2_UART_Init(void)
 }
 
 /**
-  * @brief GPIO Initialization Function
-  * @param None
-  * @retval None
+- @brief GPIO Initialization Function
+- @param None
+- @retval None
   */
 static void MX_GPIO_Init(void)
 {
@@ -449,12 +484,52 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+static void Read_Sensor_IDs(void)
+{
+  HAL_I2C_Mem_Read(&hi2c1, LSM6DSO_ADDR, WHO_AM_I_REG, I2C_MEMADD_SIZE_8BIT, &id_lsm6dso, 1, HAL_MAX_DELAY);
+  HAL_I2C_Mem_Read(&hi2c1, LIS3MDL_ADDR, WHO_AM_I_REG, I2C_MEMADD_SIZE_8BIT, &id_lis3mdl, 1, HAL_MAX_DELAY);
+  HAL_I2C_Mem_Read(&hi2c1, LPS22DF_ADDR, WHO_AM_I_REG, I2C_MEMADD_SIZE_8BIT, &id_lps22df, 1, HAL_MAX_DELAY);
+}
 
+static void Read_LSM6DSO_Accel(void)
+{
+  HAL_I2C_Mem_Write(&hi2c1, LSM6DSO_ADDR, 0x10, I2C_MEMADD_SIZE_8BIT, &ctrl_val, 1, HAL_MAX_DELAY); // Accel
+  HAL_I2C_Mem_Write(&hi2c1, LSM6DSO_ADDR, 0x11, I2C_MEMADD_SIZE_8BIT, &ctrl_val, 1, HAL_MAX_DELAY); // Gyro
+  HAL_I2C_Mem_Read(&hi2c1, LSM6DSO_ADDR, 0x28, I2C_MEMADD_SIZE_8BIT, accel_raw, 6, HAL_MAX_DELAY);
+
+  accel_x = (int16_t)((accel_raw[1] << 8) | accel_raw[0]);
+  accel_y = (int16_t)((accel_raw[3] << 8) | accel_raw[2]);
+  accel_z = (int16_t)((accel_raw[5] << 8) | accel_raw[4]);
+}
+
+static void Read_LIS3MDL_Mag(void)
+{
+  // magnometer
+  HAL_I2C_Mem_Write(&hi2c1, LIS3MDL_ADDR, 0x22, I2C_MEMADD_SIZE_8BIT, &mag_mode, 1, HAL_MAX_DELAY);
+  HAL_I2C_Mem_Read(&hi2c1, LIS3MDL_ADDR, 0x28, I2C_MEMADD_SIZE_8BIT, mag_raw, 6, HAL_MAX_DELAY);
+
+  mag_x = (int16_t)((mag_raw[1] << 8) | mag_raw[0]);
+  mag_y = (int16_t)((mag_raw[3] << 8) | mag_raw[2]);
+  mag_z = (int16_t)((mag_raw[5] << 8) | mag_raw[4]);
+}
+
+static void Read_LPS22DF_Baro(void)
+{
+	// barometer + temperature
+	HAL_I2C_Mem_Write(&hi2c1, LPS22DF_ADDR, 0x10, I2C_MEMADD_SIZE_8BIT, &baro_cfg, 1, HAL_MAX_DELAY);
+	HAL_I2C_Mem_Read(&hi2c1, LPS22DF_ADDR, 0x28, I2C_MEMADD_SIZE_8BIT, baro_raw, 5, 100);
+
+	raw_press = (int32_t)((baro_raw[2] << 16) | (baro_raw[1] << 8) | baro_raw[0]);
+	pressure_hpa = raw_press / 4096.0f;
+
+	raw_temp = (int16_t)((baro_raw[4] << 8) | baro_raw[3]);
+	temp_c = raw_temp / 100.0f; // Degrees Celsius
+}
 /* USER CODE END 4 */
 
 /**
-  * @brief  This function is executed in case of error occurrence.
-  * @retval None
+- @brief  This function is executed in case of error occurrence.
+- @retval None
   */
 void Error_Handler(void)
 {
@@ -468,11 +543,11 @@ void Error_Handler(void)
 }
 #ifdef USE_FULL_ASSERT
 /**
-  * @brief  Reports the name of the source file and the source line number
-  *         where the assert_param error has occurred.
-  * @param  file: pointer to the source file name
-  * @param  line: assert_param error line source number
-  * @retval None
+- @brief  Reports the name of the source file and the source line number
+-         where the assert_param error has occurred.
+- @param  file: pointer to the source file name
+- @param  line: assert_param error line source number
+- @retval None
   */
 void assert_failed(uint8_t *file, uint32_t line)
 {
