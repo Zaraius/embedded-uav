@@ -94,6 +94,7 @@ static void Read_Sensor_IDs(void);
 static void Read_LSM6DSO_Accel(void);
 static void Read_LIS3MDL_Mag(void);
 static void Read_LPS22DF_Baro(void);
+static void RCPWM_Throttle(uint8_t throttle);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -137,8 +138,9 @@ int main(void)
   MX_TIM3_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
-  // Read 1 byte from register 0x0F (1-byte register address size)
-
+ HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_1);
+ RCPWM_Throttle(0);
+ HAL_Delay(5000);
   /* USER CODE END 2 */
 
   /* Initialize leds */
@@ -151,10 +153,11 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    Read_Sensor_IDs();
-    Read_LSM6DSO_Accel();
-    Read_LIS3MDL_Mag();
-    Read_LPS22DF_Baro();
+//    Read_Sensor_IDs();
+//    Read_LSM6DSO_Accel();
+//    Read_LIS3MDL_Mag();
+//    Read_LPS22DF_Baro();
+    RCPWM_Throttle(15);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -182,7 +185,7 @@ void SystemClock_Config(void)
   RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
   RCC_OscInitStruct.HSIState = RCC_HSI_ON;
   RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
-  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
+  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_NONE;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI;
   RCC_OscInitStruct.PLL.PLLM = 16;
   RCC_OscInitStruct.PLL.PLLN = 336;
@@ -198,7 +201,7 @@ void SystemClock_Config(void)
   */
   RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
                               |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
-  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
+  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_HSI;
   RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
   RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV2;
   RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
@@ -337,7 +340,7 @@ static void MX_TIM2_Init(void)
 
   /* USER CODE END TIM2_Init 1 */
   htim2.Instance = TIM2;
-  htim2.Init.Prescaler = 15;
+  htim2.Init.Prescaler = 83;
   htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
   htim2.Init.Period = 19999;
   htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
@@ -524,6 +527,16 @@ static void Read_LPS22DF_Baro(void)
 
 	raw_temp = (int16_t)((baro_raw[4] << 8) | baro_raw[3]);
 	temp_c = raw_temp / 100.0f; // Degrees Celsius
+}
+
+static void RCPWM_Throttle(uint8_t throttle)
+{
+	if (throttle > 100)
+		throttle = 100;
+
+	uint16_t pulse_us = 1000 + (throttle * 10);
+
+	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, pulse_us);
 }
 /* USER CODE END 4 */
 
