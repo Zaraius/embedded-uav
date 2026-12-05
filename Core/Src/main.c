@@ -1,17 +1,17 @@
 /* USER CODE BEGIN Header */
 /**
   ******************************************************************************
-  * @file           : main.c
-  * @brief          : Main program body
+- @file           : main.c
+- @brief          : Main program body
   ******************************************************************************
-  * @attention
+- @attention
   *
-  * Copyright (c) 2026 STMicroelectronics.
-  * All rights reserved.
+- Copyright (c) 2026 STMicroelectronics.
+- All rights reserved.
   *
-  * This software is licensed under terms that can be found in the LICENSE file
-  * in the root directory of this software component.
-  * If no LICENSE file comes with this software, it is provided AS-IS.
+- This software is licensed under terms that can be found in the LICENSE file
+- in the root directory of this software component.
+- If no LICENSE file comes with this software, it is provided AS-IS.
   *
   ******************************************************************************
   */
@@ -37,6 +37,12 @@
 #define SYNC_GAP_US  3000
 #define MIN_PULSE_US 900
 #define MAX_PULSE_US 2100
+// Define 8-bit shifted addresses (using default SA0 High values)
+#define LSM6DSO_ADDR  (0x6B << 1)
+#define LIS3MDL_ADDR  (0x1E << 1)
+#define LPS22DF_ADDR  (0x5D << 1)
+
+#define WHO_AM_I_REG  0x0F
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -67,6 +73,29 @@ static uint8_t channel_idx = 0;
 static uint8_t synced = 0;
 
 ServoOut last_out;
+uint8_t id_lsm6dso = 0;
+uint8_t id_lis3mdl = 0;
+uint8_t id_lps22df = 0;
+
+uint8_t ctrl_val = 0x40; // 104 Hz Output Data Rate
+volatile uint8_t accel_raw[6];
+volatile int16_t accel_x;
+volatile int16_t accel_y;
+volatile int16_t accel_z;
+
+uint8_t mag_mode = 0x00; // Continuous conversion mode
+uint8_t mag_raw[6];
+
+volatile int16_t mag_x;
+volatile int16_t mag_y;
+volatile int16_t mag_z;
+
+uint8_t baro_cfg = 0x18; // 25 Hz ODR
+uint8_t baro_raw[5];
+int32_t raw_press;
+volatile float pressure_hpa;
+int16_t raw_temp;
+volatile float temp_c;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -78,7 +107,11 @@ static void MX_TIM2_Init(void);
 static void MX_TIM3_Init(void);
 static void MX_USART2_UART_Init(void);
 /* USER CODE BEGIN PFP */
-
+static void Read_Sensor_IDs(void);
+static void Read_LSM6DSO_Accel(void);
+static void Read_LIS3MDL_Mag(void);
+static void Read_LPS22DF_Baro(void);
+static void RCPWM_Throttle(uint8_t throttle);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -134,6 +167,7 @@ int main(void)
 
   /* USER CODE BEGIN 1 */
 
+
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -162,6 +196,9 @@ int main(void)
   /* USER CODE BEGIN 2 */
   HAL_StatusTypeDef ppm_status = HAL_TIM_IC_Start_IT(&htim1, TIM_CHANNEL_1);
   servo_init();
+  HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2);
+  RCPWM_Throttle(0);
+  HAL_Delay(5000);
   /* USER CODE END 2 */
 
   /* Initialize leds */
@@ -174,7 +211,11 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-
+    Read_Sensor_IDs();
+    Read_LSM6DSO_Accel();
+    Read_LIS3MDL_Mag();
+    Read_LPS22DF_Baro();
+    RCPWM_Throttle(15);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -361,11 +402,11 @@ static void MX_TIM2_Init(void)
 
   /* USER CODE END TIM2_Init 1 */
   htim2.Instance = TIM2;
-  htim2.Init.Prescaler = 15;
+  htim2.Init.Prescaler = 83;
   htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
   htim2.Init.Period = 19999;
   htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
-  htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;
+  htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
   if (HAL_TIM_PWM_Init(&htim2) != HAL_OK)
   {
     Error_Handler();
@@ -380,7 +421,7 @@ static void MX_TIM2_Init(void)
   sConfigOC.Pulse = 0;
   sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
   sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
-  if (HAL_TIM_PWM_ConfigChannel(&htim2, &sConfigOC, TIM_CHANNEL_1) != HAL_OK)
+  if (HAL_TIM_PWM_ConfigChannel(&htim2, &sConfigOC, TIM_CHANNEL_2) != HAL_OK)
   {
     Error_Handler();
   }
@@ -518,7 +559,57 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+static void Read_Sensor_IDs(void)
+{
+  HAL_I2C_Mem_Read(&hi2c1, LSM6DSO_ADDR, WHO_AM_I_REG, I2C_MEMADD_SIZE_8BIT, &id_lsm6dso, 1, HAL_MAX_DELAY);
+  HAL_I2C_Mem_Read(&hi2c1, LIS3MDL_ADDR, WHO_AM_I_REG, I2C_MEMADD_SIZE_8BIT, &id_lis3mdl, 1, HAL_MAX_DELAY);
+  HAL_I2C_Mem_Read(&hi2c1, LPS22DF_ADDR, WHO_AM_I_REG, I2C_MEMADD_SIZE_8BIT, &id_lps22df, 1, HAL_MAX_DELAY);
+}
 
+static void Read_LSM6DSO_Accel(void)
+{
+  HAL_I2C_Mem_Write(&hi2c1, LSM6DSO_ADDR, 0x10, I2C_MEMADD_SIZE_8BIT, &ctrl_val, 1, HAL_MAX_DELAY); // Accel
+  HAL_I2C_Mem_Write(&hi2c1, LSM6DSO_ADDR, 0x11, I2C_MEMADD_SIZE_8BIT, &ctrl_val, 1, HAL_MAX_DELAY); // Gyro
+  HAL_I2C_Mem_Read(&hi2c1, LSM6DSO_ADDR, 0x28, I2C_MEMADD_SIZE_8BIT, accel_raw, 6, HAL_MAX_DELAY);
+
+  accel_x = (int16_t)((accel_raw[1] << 8) | accel_raw[0]);
+  accel_y = (int16_t)((accel_raw[3] << 8) | accel_raw[2]);
+  accel_z = (int16_t)((accel_raw[5] << 8) | accel_raw[4]);
+}
+
+static void Read_LIS3MDL_Mag(void)
+{
+  // magnometer
+  HAL_I2C_Mem_Write(&hi2c1, LIS3MDL_ADDR, 0x22, I2C_MEMADD_SIZE_8BIT, &mag_mode, 1, HAL_MAX_DELAY);
+  HAL_I2C_Mem_Read(&hi2c1, LIS3MDL_ADDR, 0x28, I2C_MEMADD_SIZE_8BIT, mag_raw, 6, HAL_MAX_DELAY);
+
+  mag_x = (int16_t)((mag_raw[1] << 8) | mag_raw[0]);
+  mag_y = (int16_t)((mag_raw[3] << 8) | mag_raw[2]);
+  mag_z = (int16_t)((mag_raw[5] << 8) | mag_raw[4]);
+}
+
+static void Read_LPS22DF_Baro(void)
+{
+	// barometer + temperature
+	HAL_I2C_Mem_Write(&hi2c1, LPS22DF_ADDR, 0x10, I2C_MEMADD_SIZE_8BIT, &baro_cfg, 1, HAL_MAX_DELAY);
+	HAL_I2C_Mem_Read(&hi2c1, LPS22DF_ADDR, 0x28, I2C_MEMADD_SIZE_8BIT, baro_raw, 5, 100);
+
+	raw_press = (int32_t)((baro_raw[2] << 16) | (baro_raw[1] << 8) | baro_raw[0]);
+	pressure_hpa = raw_press / 4096.0f;
+
+	raw_temp = (int16_t)((baro_raw[4] << 8) | baro_raw[3]);
+	temp_c = raw_temp / 100.0f; // Degrees Celsius
+}
+
+static void RCPWM_Throttle(uint8_t throttle)
+{
+	if (throttle > 100)
+		throttle = 100;
+
+	uint16_t pulse_us = 1000 + (throttle * 10);
+
+	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, pulse_us);
+}
 /* USER CODE END 4 */
 
 /**
