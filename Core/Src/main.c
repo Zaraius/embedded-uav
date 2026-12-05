@@ -21,7 +21,9 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "stdint.h"
+#include "receiver.h"
+#include "servo.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -31,7 +33,10 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+#define NUM_CHANNELS 8
+#define SYNC_GAP_US  3000
+#define MIN_PULSE_US 900
+#define MAX_PULSE_US 2100
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -51,7 +56,17 @@ TIM_HandleTypeDef htim3;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
+volatile uint16_t ppm_channels[NUM_CHANNELS];
+volatile uint32_t ppm_last_frame_ms;
+volatile uint8_t ppm_frame_ready = 0;
 
+volatile uint32_t count_RC_in = 0;
+
+static uint16_t buffer[NUM_CHANNELS];
+static uint8_t channel_idx = 0;
+static uint8_t synced = 0;
+
+ServoOut last_out;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -68,7 +83,46 @@ static void MX_USART2_UART_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
+{
+    if (htim->Instance != TIM1 ||
+        htim->Channel != HAL_TIM_ACTIVE_CHANNEL_1)
+        return;
 
+    count_RC_in++;
+    uint32_t dt = HAL_TIM_ReadCapturedValue(
+        htim, TIM_CHANNEL_1);
+
+    if (dt > SYNC_GAP_US)
+    {
+        // Publish the previous frame if complete (we got all channels)
+        if (synced && channel_idx == NUM_CHANNELS)
+        {
+            for (int i = 0; i < NUM_CHANNELS; i++)
+                ppm_channels[i] = buffer[i];
+
+            ppm_last_frame_ms = HAL_GetTick();
+            ppm_frame_ready = 1;
+        }
+
+        channel_idx = 0;
+        synced = 1;
+    }
+    else if (synced)
+    {
+        if (channel_idx < NUM_CHANNELS &&
+            dt >= MIN_PULSE_US &&
+            dt <= MAX_PULSE_US)
+        {
+            buffer[channel_idx++] = dt;
+        }
+        else
+        {
+            // Invalid frame; wait for next sync gap.
+            synced = 0;
+        }
+    }
+}
 /* USER CODE END 0 */
 
 /**
@@ -106,7 +160,8 @@ int main(void)
   MX_TIM3_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
-
+  HAL_StatusTypeDef ppm_status = HAL_TIM_IC_Start_IT(&htim1, TIM_CHANNEL_1);
+  servo_init();
   /* USER CODE END 2 */
 
   /* Initialize leds */
@@ -231,7 +286,7 @@ static void MX_TIM1_Init(void)
   htim1.Instance = TIM1;
   htim1.Init.Prescaler = 15;
   htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim1.Init.Period = 89;
+  htim1.Init.Period = 65535;
   htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim1.Init.RepetitionCounter = 0;
   htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
@@ -344,6 +399,7 @@ static void MX_TIM3_Init(void)
 
   /* USER CODE END TIM3_Init 0 */
 
+  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
   TIM_MasterConfigTypeDef sMasterConfig = {0};
   TIM_OC_InitTypeDef sConfigOC = {0};
 
@@ -351,11 +407,20 @@ static void MX_TIM3_Init(void)
 
   /* USER CODE END TIM3_Init 1 */
   htim3.Instance = TIM3;
-  htim3.Init.Prescaler = 15;
+  htim3.Init.Prescaler = 83;
   htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim3.Init.Period = 9999;
+  htim3.Init.Period = 19999;
   htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;
+  if (HAL_TIM_Base_Init(&htim3) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+  if (HAL_TIM_ConfigClockSource(&htim3, &sClockSourceConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
   if (HAL_TIM_PWM_Init(&htim3) != HAL_OK)
   {
     Error_Handler();
