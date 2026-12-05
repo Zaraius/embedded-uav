@@ -112,6 +112,9 @@ static void Read_LSM6DSO_Accel(void);
 static void Read_LIS3MDL_Mag(void);
 static void Read_LPS22DF_Baro(void);
 static void RCPWM_Throttle(uint8_t throttle);
+
+volatile int last_throttle = 0;
+volatile int last_raw_throttle = 0;
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -215,14 +218,26 @@ int main(void)
     Read_LSM6DSO_Accel();
     Read_LIS3MDL_Mag();
     Read_LPS22DF_Baro();
-    RCPWM_Throttle(15);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
 	  if (ppm_frame_ready) {
-		  RCInput rc_in = {ppm_channels[3],ppm_channels[1],ppm_channels[0],ppm_channels[4],ppm_channels[2],ppm_channels[5]};
+		  RCInput rc_in = {ppm_channels[3],ppm_channels[1],ppm_channels[0],ppm_channels[2],ppm_channels[4],ppm_channels[5]};
 		  last_out = servo_mix(&rc_in);
+
+		  int16_t throttle = rc_in.throttle;
+		  last_raw_throttle = throttle;
+		  throttle = (throttle - 1000) / 10;
+		  if (throttle < 0) {
+			  throttle = 0;
+		  }
+		  if (throttle > 100) {
+			  throttle = 100;
+		  }
+		  last_throttle = throttle;
+		  RCPWM_Throttle(throttle);
 	  }
+
   }
   /* USER CODE END 3 */
 }
