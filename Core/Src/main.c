@@ -79,9 +79,14 @@ uint8_t id_lps22df = 0;
 
 uint8_t ctrl_val = 0x40; // 104 Hz Output Data Rate
 volatile uint8_t accel_raw[6];
+volatile uint8_t imu_raw[12];
 volatile int16_t accel_x;
 volatile int16_t accel_y;
 volatile int16_t accel_z;
+
+volatile int16_t gyro_x;
+volatile int16_t gyro_y;
+volatile int16_t gyro_z;
 
 uint8_t mag_mode = 0x00; // Continuous conversion mode
 uint8_t mag_raw[6];
@@ -585,7 +590,12 @@ static void Read_LSM6DSO_Accel(void)
 {
   HAL_I2C_Mem_Write(&hi2c1, LSM6DSO_ADDR, 0x10, I2C_MEMADD_SIZE_8BIT, &ctrl_val, 1, HAL_MAX_DELAY); // Accel
   HAL_I2C_Mem_Write(&hi2c1, LSM6DSO_ADDR, 0x11, I2C_MEMADD_SIZE_8BIT, &ctrl_val, 1, HAL_MAX_DELAY); // Gyro
-  HAL_I2C_Mem_Read(&hi2c1, LSM6DSO_ADDR, 0x28, I2C_MEMADD_SIZE_8BIT, accel_raw, 6, HAL_MAX_DELAY);
+
+  HAL_I2C_Mem_Read(&hi2c1, LSM6DSO_ADDR, 0x22, I2C_MEMADD_SIZE_8BIT, imu_raw, 12, HAL_MAX_DELAY);
+
+  gyro_x  = (int16_t)((imu_raw[1]  << 8) | imu_raw[0]);
+  gyro_y  = (int16_t)((imu_raw[3]  << 8) | imu_raw[2]);
+  gyro_z  = (int16_t)((imu_raw[5]  << 8) | imu_raw[4]);
 
   accel_x = (int16_t)((accel_raw[1] << 8) | accel_raw[0]);
   accel_y = (int16_t)((accel_raw[3] << 8) | accel_raw[2]);
