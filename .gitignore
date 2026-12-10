@@ -1,0 +1,5 @@
+.mxproject
+.settings/
+Debug/
+embedded-uav Debug.launch
+
