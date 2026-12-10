@@ -24,6 +24,9 @@
 #include "stdint.h"
 #include "receiver.h"
 #include "servo.h"
+#include "math.h"
+#include "stdio.h"
+#include "string.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -43,6 +46,17 @@
 #define LPS22DF_ADDR  (0x5D << 1)
 
 #define WHO_AM_I_REG  0x0F
+
+#define RAD_TO_DEG   57.2957795f
+// cap out so we don't flip the plane
+#define MAX_ROLL_DEG 45.0f
+#define MAX_PITCH_DEG 25.0f
+
+#define KP_ROLL = 0.0f
+#define KD_ROLL = 0.0f
+#define KP_PITCH = 0.0f
+#define KD_PITCH = 0.0f
+
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -117,7 +131,7 @@ static void Read_LSM6DSO_Accel(void);
 static void Read_LIS3MDL_Mag(void);
 static void Read_LPS22DF_Baro(void);
 static void RCPWM_Throttle(uint8_t throttle);
-
+static void Update_Attitude_Complementary(float dt);
 volatile int last_throttle = 0;
 volatile int last_raw_throttle = 0;
 /* USER CODE END PFP */
@@ -164,6 +178,7 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
         }
     }
 }
+
 /* USER CODE END 0 */
 
 /**
@@ -634,6 +649,47 @@ static void RCPWM_Throttle(uint8_t throttle)
 	uint16_t pulse_us = 1000 + (throttle * 10);
 
 	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, pulse_us);
+}
+
+static void Update_Attitude_Complementary(float dt)
+{
+    float accel_roll  = atan2f(ay_g, az_g) * RAD_TO_DEG;
+    float accel_pitch = atan2f(-ax_g, sqrtf(ay_g * ay_g + az_g * az_g)) * RAD_TO_DEG;
+
+    // 98% gyro integration + 2% accelerometer gravity correction
+    // TODO look at if this ratio makes sense 98 2
+    est_roll  = 0.98f * (est_roll  + gx_dps * dt) + 0.02f * accel_roll;
+    est_pitch = 0.98f * (est_pitch + gy_dps * dt) + 0.02f * accel_pitch;
+}
+
+static void Apply_FBWA_Stabilization(RCInput *rc, float dt)
+{
+	// Safety Switch on Channel 5 (aux1): < 1500 us = Pure Manual Passthrough
+	// find what it actually is, idk if aux1 is correct, also why are we passing in a variable instead of using a shared variable
+    if (rc->aux1 < 1500)
+        return;
+
+    // Map RC sticks (1000..2000 us) to [-1.0, +1.0]
+    float stick_roll  = (rc->roll  - 1500.0f) / 500.0f;
+    float stick_pitch = (rc->pitch - 1500.0f) / 500.0f;
+
+    // Target angles in degrees
+    float target_roll  = stick_roll  * MAX_ROLL_DEG;
+    float target_pitch = stick_pitch * MAX_PITCH_DEG;
+
+    // PD Control Law (normalized output [-1.0, +1.0])
+    float roll_cmd  = KP_ROLL  * (target_roll  - est_roll)  - KD_ROLL  * gx_dps;
+    float pitch_cmd = KP_PITCH * (target_pitch - est_pitch) - KD_PITCH * gy_dps;
+
+    // Clamp to [-1.0, +1.0]
+    if (roll_cmd > 1.0f)  roll_cmd = 1.0f;
+    if (roll_cmd < -1.0f) roll_cmd = -1.0f;
+    if (pitch_cmd > 1.0f)  pitch_cmd = 1.0f;
+    if (pitch_cmd < -1.0f) pitch_cmd = -1.0f;
+
+    // Convert back to 1000..2000 us so servo_mix() works identically
+    rc->roll  = (uint16_t)(1500.0f + roll_cmd  * 500.0f);
+    rc->pitch = (uint16_t)(1500.0f + pitch_cmd * 500.0f);
 }
 /* USER CODE END 4 */
 
