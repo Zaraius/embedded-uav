@@ -24,6 +24,7 @@
 /* USER CODE BEGIN Includes */
 #include <stdint.h>
 #include <math.h>
+#include <string.h>
 #include "receiver.h"
 #include "servo.h"
 #include "flight_types.h"   // queue message types + NUM_CHANNELS
@@ -99,6 +100,10 @@
 #define KD_ROLL              0.0f
 #define KP_PITCH             0.0f
 #define KD_PITCH             0.0f
+
+#define I2C_READ_DONE       (1U << 0)
+#define I2C_READ_ERROR      (1U << 1)
+#define I2C_READ_FLAGS      (I2C_READ_DONE | I2C_READ_ERROR)
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -202,6 +207,14 @@ volatile int16_t mag_y;
 volatile int16_t mag_z;
 volatile float   pressure_hpa;
 volatile float   temp_c;
+
+// I2C related
+static uint8_t i2c_faulted = 0;
+
+volatile uint32_t i2c_read_errors = 0;
+volatile uint32_t i2c_read_timeouts = 0;
+volatile uint32_t i2c_start_errors = 0;
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -240,6 +253,84 @@ static void Queue_Overwrite(osMessageQueueId_t q, const void *msg);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+// Lightweight I2C callbacks
+void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
+{
+    if (hi2c->Instance == I2C1 && imuReadingHandle != NULL)
+    {
+        osThreadFlagsSet(imuReadingHandle, I2C_READ_DONE);
+    }
+}
+
+void HAL_I2C_ErrorCallback(I2C_HandleTypeDef *hi2c)
+{
+    if (hi2c->Instance == I2C1 && imuReadingHandle != NULL)
+    {
+        osThreadFlagsSet(imuReadingHandle, I2C_READ_ERROR);
+    }
+}
+
+static HAL_StatusTypeDef I2C_Read_IT_Wait(
+    uint16_t addr,
+    uint16_t reg,
+    uint8_t *data,
+    uint16_t size)
+{
+    // Persistent buffer: must remain valid if a transfer times out.
+    static uint8_t rx_buffer[12];
+
+    if (size > sizeof(rx_buffer) || i2c_faulted)
+        return HAL_ERROR;
+
+    // Remove flags left over from previous transactions.
+    osThreadFlagsClear(I2C_READ_FLAGS);
+
+    HAL_StatusTypeDef status = HAL_I2C_Mem_Read_IT(
+        &hi2c1,
+        addr,
+        reg,
+        I2C_MEMADD_SIZE_8BIT,
+        rx_buffer,
+        size
+    );
+
+    if (status != HAL_OK)
+    {
+        i2c_start_errors++;
+        return status;
+    }
+
+    // Sleep until the ISR signals completion or error.
+    uint32_t flags = osThreadFlagsWait(
+        I2C_READ_FLAGS,
+        osFlagsWaitAny,
+        MS_TO_TICKS(I2C_TIMEOUT_MS)
+    );
+
+    if (flags == osFlagsErrorTimeout)
+    {
+        i2c_read_timeouts++;
+
+        // Prevent another transaction until the bus is recovered.
+        i2c_faulted = 1;
+        return HAL_TIMEOUT;
+    }
+
+    if ((flags & osFlagsError) ||
+        (flags & I2C_READ_ERROR))
+    {
+        i2c_read_errors++;
+        i2c_faulted = 1;
+        return HAL_ERROR;
+    }
+
+    // Successful transaction: copy the result to the caller.
+    memcpy(data, rx_buffer, size);
+
+    return HAL_OK;
+}
+
 /**
   * PPM decoder. TIM1 runs at 1 MHz in slave-reset mode, so CCR1 holds the time
   * since the previous rising edge in microseconds. A gap > SYNC_GAP_US marks the
@@ -356,16 +447,16 @@ int main(void)
 
   /* Create the queue(s) */
   /* creation of ppmFrameQueue */
-  ppmFrameQueueHandle = osMessageQueueNew (1, sizeof(PpmFrame_t), &ppmFrameQueue_attributes);
+  ppmFrameQueueHandle = osMessageQueueNew (1, sizeof(uint16_t), &ppmFrameQueue_attributes);
 
   /* creation of imuDataQueue */
-  imuDataQueueHandle = osMessageQueueNew (1, sizeof(ImuData_t), &imuDataQueue_attributes);
+  imuDataQueueHandle = osMessageQueueNew (1, sizeof(uint16_t), &imuDataQueue_attributes);
 
   /* creation of rcInputQueue */
-  rcInputQueueHandle = osMessageQueueNew (1, sizeof(RCInput), &rcInputQueue_attributes);
+  rcInputQueueHandle = osMessageQueueNew (1, sizeof(uint16_t), &rcInputQueue_attributes);
 
   /* creation of telemetryQueue */
-  telemetryQueueHandle = osMessageQueueNew (64, sizeof(Telemetry_t), &telemetryQueue_attributes);
+  telemetryQueueHandle = osMessageQueueNew (64, sizeof(uint16_t), &telemetryQueue_attributes);
 
   /* USER CODE BEGIN RTOS_QUEUES */
   // Item sizes above come from the .ioc. If CubeMX regenerates them back to
@@ -808,10 +899,19 @@ static void Sensors_Init(void)
 static HAL_StatusTypeDef Read_LSM6DSO(ImuData_t *out)
 {
   uint8_t raw[12];
-  HAL_StatusTypeDef st = HAL_I2C_Mem_Read(&hi2c1, LSM6DSO_ADDR, LSM6DSO_OUTX_L_G,
-                                          I2C_MEMADD_SIZE_8BIT, raw, sizeof(raw), I2C_TIMEOUT_MS);
+//  HAL_StatusTypeDef st = HAL_I2C_Mem_Read(&hi2c1, LSM6DSO_ADDR, LSM6DSO_OUTX_L_G,
+//                                          I2C_MEMADD_SIZE_8BIT, raw, sizeof(raw), I2C_TIMEOUT_MS);
+
+  // Goes to non-blocking I2C wait function (waits on thread flag)
+  HAL_StatusTypeDef st = I2C_Read_IT_Wait(
+      LSM6DSO_ADDR,
+      LSM6DSO_OUTX_L_G,
+      raw,
+      sizeof(raw)
+  );
+
   if (st != HAL_OK)
-    return st;
+      return st;
 
   int16_t gx = (int16_t)((raw[1]  << 8) | raw[0]);
   int16_t gy = (int16_t)((raw[3]  << 8) | raw[2]);
@@ -834,10 +934,21 @@ static HAL_StatusTypeDef Read_LSM6DSO(ImuData_t *out)
 
 static void Read_LIS3MDL_Mag(void)
 {
+//  uint8_t raw[6];
+//  if (HAL_I2C_Mem_Read(&hi2c1, LIS3MDL_ADDR, LIS3MDL_OUT_X_L | LIS3MDL_AUTO_INC,
+//                       I2C_MEMADD_SIZE_8BIT, raw, sizeof(raw), I2C_TIMEOUT_MS) != HAL_OK)
+//    return;
+
   uint8_t raw[6];
-  if (HAL_I2C_Mem_Read(&hi2c1, LIS3MDL_ADDR, LIS3MDL_OUT_X_L | LIS3MDL_AUTO_INC,
-                       I2C_MEMADD_SIZE_8BIT, raw, sizeof(raw), I2C_TIMEOUT_MS) != HAL_OK)
-    return;
+
+  if (I2C_Read_IT_Wait(
+          LIS3MDL_ADDR,
+          LIS3MDL_OUT_X_L | LIS3MDL_AUTO_INC,
+          raw,
+          sizeof(raw)) != HAL_OK)
+  {
+      return;
+  }
 
   mag_x = (int16_t)((raw[1] << 8) | raw[0]);
   mag_y = (int16_t)((raw[3] << 8) | raw[2]);
@@ -847,10 +958,21 @@ static void Read_LIS3MDL_Mag(void)
 
 static void Read_LPS22DF_Baro(void)
 {
+//  uint8_t raw[5];
+//  if (HAL_I2C_Mem_Read(&hi2c1, LPS22DF_ADDR, LPS22DF_PRESS_OUT_XL,
+//                       I2C_MEMADD_SIZE_8BIT, raw, sizeof(raw), I2C_TIMEOUT_MS) != HAL_OK)
+//    return;
+
   uint8_t raw[5];
-  if (HAL_I2C_Mem_Read(&hi2c1, LPS22DF_ADDR, LPS22DF_PRESS_OUT_XL,
-                       I2C_MEMADD_SIZE_8BIT, raw, sizeof(raw), I2C_TIMEOUT_MS) != HAL_OK)
-    return;
+
+  if (I2C_Read_IT_Wait(
+          LPS22DF_ADDR,
+          LPS22DF_PRESS_OUT_XL,
+          raw,
+          sizeof(raw)) != HAL_OK)
+  {
+      return;
+  }
 
   int32_t raw_press = (int32_t)((raw[2] << 16) | (raw[1] << 8) | raw[0]);
   int16_t raw_temp  = (int16_t)((raw[4] << 8) | raw[3]);
