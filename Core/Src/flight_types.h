@@ -35,6 +35,7 @@ typedef struct
   float ax_g,   ay_g,   az_g;     /* accelerometer, g        */
   float gx_dps, gy_dps, gz_dps;   /* gyro, degrees / second  */
   float roll_deg, pitch_deg;      /* complementary filter    */
+  uint32_t tick_ms;
 } ImuData_t;
 
 /* flightControl task -> telemetry task: snapshot of one control cycle */

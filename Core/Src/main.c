@@ -104,6 +104,9 @@
 #define I2C_READ_DONE       (1U << 0)
 #define I2C_READ_ERROR      (1U << 1)
 #define I2C_READ_FLAGS      (I2C_READ_DONE | I2C_READ_ERROR)
+
+// When an IMU reading is treated as stale (ms)
+#define IMU_STALE_MS    100U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -214,6 +217,13 @@ static uint8_t i2c_faulted = 0;
 volatile uint32_t i2c_read_errors = 0;
 volatile uint32_t i2c_read_timeouts = 0;
 volatile uint32_t i2c_start_errors = 0;
+
+// Freshness diagnostic variables
+volatile uint32_t rc_age_ms = UINT32_MAX;
+volatile uint32_t imu_age_ms = UINT32_MAX;
+
+volatile uint8_t rc_data_valid = 0;
+volatile uint8_t imu_data_valid = 0;
 
 /* USER CODE END PV */
 
@@ -913,6 +923,9 @@ static HAL_StatusTypeDef Read_LSM6DSO(ImuData_t *out)
   if (st != HAL_OK)
       return st;
 
+  // Get tick at I2C data acquisition
+  out->tick_ms = HAL_GetTick();
+
   int16_t gx = (int16_t)((raw[1]  << 8) | raw[0]);
   int16_t gy = (int16_t)((raw[3]  << 8) | raw[2]);
   int16_t gz = (int16_t)((raw[5]  << 8) | raw[4]);
@@ -991,7 +1004,7 @@ static RCInput RC_FromPpm(const PpmFrame_t *frame)
   // Positional initializer: order must match the RCInput fields in receiver.h
   RCInput rc = {
     frame->ch[3], frame->ch[1], frame->ch[0],
-    frame->ch[2], frame->ch[4], frame->ch[5]
+    frame->ch[2], frame->ch[4], frame->ch[5], frame->tick_ms
   };
   return rc;
 }
@@ -1132,50 +1145,90 @@ void StartDefaultTask(void *argument)
 void StartTask02(void *argument)
 {
   /* USER CODE BEGIN StartTask02 */
-  ImuData_t imu = {0};
-  RCInput   rc  = rc_failsafe;
-  uint32_t  last_rc_tick = 0;
-  uint8_t   have_rc = 0;
-  uint32_t  next_wake = osKernelGetTickCount();
+    ImuData_t imu = {0};
+    RCInput rc = rc_failsafe;
 
-  /* Infinite loop */
-  for(;;)
-  {
-    next_wake += MS_TO_TICKS(CONTROL_PERIOD_MS);
+    uint8_t have_rc = 0;
+    uint8_t have_imu = 0;
 
-    // Grab the newest data if there is any; otherwise keep the previous values
-    (void)osMessageQueueGet(imuDataQueueHandle, &imu, NULL, 0U);
-    // TODO: IMU-stale check (force manual mode if no sample for a while)
+    uint32_t next_wake = osKernelGetTickCount();
 
-    if (osMessageQueueGet(rcInputQueueHandle, &rc, NULL, 0U) == osOK)
+    for (;;)
     {
-      last_rc_tick = osKernelGetTickCount();
-      have_rc = 1;
+        next_wake += MS_TO_TICKS(CONTROL_PERIOD_MS);
+
+        // Update local copies if new messages are available.
+        if (osMessageQueueGet(
+                imuDataQueueHandle, &imu, NULL, 0U) == osOK)
+        {
+            have_imu = 1;
+        }
+
+        if (osMessageQueueGet(
+                rcInputQueueHandle, &rc, NULL, 0U) == osOK)
+        {
+            have_rc = 1;
+        }
+
+        // Evaluate freshness using acquisition timestamps.
+        uint32_t now = HAL_GetTick();
+
+        uint8_t link_ok = have_rc &&
+            (now - rc.tick_ms < RC_FAILSAFE_MS);
+
+        uint8_t imu_ok = have_imu &&
+            (now - imu.tick_ms < IMU_STALE_MS);
+
+        // Record how fresh the RC and IMU are
+        rc_age_ms = have_rc
+            ? now - rc.tick_ms
+            : UINT32_MAX;
+
+        imu_age_ms = have_imu
+            ? now - imu.tick_ms
+            : UINT32_MAX;
+
+        rc_data_valid = link_ok;
+        imu_data_valid = imu_ok;
+
+        // RC failsafe takes precedence.
+        RCInput cmd = link_ok ? rc : rc_failsafe;
+
+        // Only permit stabilization with valid inputs.
+        uint8_t stab = 0;
+
+        if (link_ok && imu_ok)
+        {
+            stab = Apply_FBWA_Stabilization(&cmd, &imu);
+        }
+
+        // Actuator outputs.
+        last_out = servo_mix(&cmd);
+        last_raw_throttle = cmd.throttle;
+        last_throttle = Throttle_FromRC(cmd.throttle);
+
+        RCPWM_Throttle((uint8_t)last_throttle);
+
+        last_rc = cmd;
+
+        // Telemetry.
+        Telemetry_t t = {
+            .imu = imu,
+            .rc = cmd,
+            .servos = last_out,
+            .throttle_pct = (uint8_t)last_throttle,
+            .stab_active = stab,
+            .link_ok = link_ok
+        };
+
+        (void)osMessageQueuePut(
+            telemetryQueueHandle, &t, 0U, 0U);
+
+        osDelayUntil(next_wake);
     }
-
-    // Failsafe: no RC yet, or link lost -> neutral surfaces, throttle off, manual mode
-    uint8_t link_ok = have_rc &&
-                      (osKernelGetTickCount() - last_rc_tick) < MS_TO_TICKS(RC_FAILSAFE_MS);
-    RCInput cmd = link_ok ? rc : rc_failsafe;
-
-    uint8_t stab = Apply_FBWA_Stabilization(&cmd, &imu);
-
-    last_out = servo_mix(&cmd);
-    last_raw_throttle = cmd.throttle;
-    last_throttle = Throttle_FromRC(cmd.throttle);
-    RCPWM_Throttle((uint8_t)last_throttle);
-    last_rc = cmd;
-
-    Telemetry_t t = {
-      .imu = imu, .rc = cmd, .servos = last_out,
-      .throttle_pct = (uint8_t)last_throttle, .stab_active = stab, .link_ok = link_ok
-    };
-    (void)osMessageQueuePut(telemetryQueueHandle, &t, 0U, 0U);  // drop if full
-
-    osDelayUntil(next_wake);
-  }
   /* USER CODE END StartTask02 */
 }
+
 
 /* USER CODE BEGIN Header_StartTask03 */
 /**
