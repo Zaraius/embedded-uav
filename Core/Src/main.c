@@ -107,6 +107,10 @@
 
 // When an IMU reading is treated as stale (ms)
 #define IMU_STALE_MS    100U
+
+// Whether we're using HITL simulation or not
+#define HIL_SIMULATION 0
+
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -1242,7 +1246,9 @@ void StartTask02(void *argument)
 void StartTask03(void *argument)
 {
   /* USER CODE BEGIN StartTask03 */
-  const float dt = IMU_PERIOD_MS / 1000.0f;
+  uint32_t prev_imu_tick = 0;
+  uint8_t have_prev_imu = 0;
+
   ImuData_t imu = {0};
   uint32_t loop = 0;
   uint32_t next_wake = osKernelGetTickCount();
@@ -1254,9 +1260,16 @@ void StartTask03(void *argument)
 
     if (Read_LSM6DSO(&imu) == HAL_OK)
     {
-      Update_Attitude_Complementary(&imu, dt);
-      Queue_Overwrite(imuDataQueueHandle, &imu);
-      last_imu = imu;
+        float dt = have_prev_imu
+            ? (imu.tick_ms - prev_imu_tick) / 1000.0f
+            : IMU_PERIOD_MS / 1000.0f;
+
+        prev_imu_tick = imu.tick_ms;
+        have_prev_imu = 1;
+
+        Update_Attitude_Complementary(&imu, dt);
+        Queue_Overwrite(imuDataQueueHandle, &imu);
+        last_imu = imu;
     }
 
     if (++loop % SLOW_SENSOR_DIVIDER == 0)
