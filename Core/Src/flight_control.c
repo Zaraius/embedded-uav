@@ -59,6 +59,13 @@ static uint16_t Normalized_ToPWM(float u)
     return (uint16_t)(1500.0f + 500.0f * u);
 }
 
+static float Wrap180(float angle)
+{
+    while (angle > 180.0f) angle -= 360.0f;
+    while (angle < -180.0f) angle += 360.0f;
+    return angle;
+}
+
 /* 1000..2000 us -> 0..100 % */
 static uint8_t Throttle_FromRC(uint16_t pulse_us)
 {
@@ -236,8 +243,9 @@ static void ApplyStabilization(FlightState *s)
         }
 
         /* Inner attitude controllers */
+        float roll_error = Wrap180(target_roll - s->imu.roll_deg);
         float roll_u =
-            KP_ROLL * (target_roll - s->imu.roll_deg)
+            KP_ROLL * roll_error
             - KD_ROLL * s->imu.gx_dps;
 
         float pitch_u =

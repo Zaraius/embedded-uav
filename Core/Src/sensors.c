@@ -63,6 +63,13 @@ extern I2C_HandleTypeDef hi2c1;
 #define I2C_READ_ERROR      (1U << 1)
 #define I2C_READ_FLAGS      (I2C_READ_DONE | I2C_READ_ERROR)
 
+static float Wrap180(float angle)
+{
+  while (angle > 180.0f) angle -= 360.0f;
+  while (angle < -180.0f) angle += 360.0f;
+  return angle;
+}
+
 ImuData_t         last_imu;
 uint8_t id_lsm6dso = 0;
 uint8_t id_lis3mdl = 0;
@@ -320,14 +327,10 @@ static void Update_Attitude_Complementary(ImuData_t *imu, float dt)
   static float est_pitch = 0.0f;
   static uint8_t initialized = 0;
 
-  // float accel_roll  = atan2f(imu->ay_g, imu->az_g) * RAD_TO_DEG;
-  // float accel_pitch = atan2f(-imu->ax_g,
-
-  
-  // Corresponds to forward - right - down orientation
-  float accel_roll = atan2f(
-      -imu->ay_g, -imu->az_g
-  ) * RAD_TO_DEG;
+  // Accel convention: level roll is zero, positive roll is +Y toward down.
+  float accel_roll = Wrap180(
+      atan2f(imu->ay_g, imu->az_g) * RAD_TO_DEG
+  );
 
   float accel_pitch = atan2f(
       imu->ax_g,
@@ -347,6 +350,8 @@ static void Update_Attitude_Complementary(ImuData_t *imu, float dt)
     est_roll  = COMP_FILTER_ALPHA * (est_roll  + imu->gx_dps * dt) + (1.0f - COMP_FILTER_ALPHA) * accel_roll;
     est_pitch = COMP_FILTER_ALPHA * (est_pitch + imu->gy_dps * dt) + (1.0f - COMP_FILTER_ALPHA) * accel_pitch;
   }
+
+  est_roll = Wrap180(est_roll);
 
   imu->roll_deg  = est_roll;
   imu->pitch_deg = est_pitch;
