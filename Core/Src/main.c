@@ -42,7 +42,43 @@
 #define MIN_PULSE_US         900
 #define MAX_PULSE_US         2100
 #define RC_FAILSAFE_MS       500      // no RC frame for this long -> failsafe outputs
-#define STAB_SWITCH_US       1500     // aux1 below this = manual passthrough
+
+// HITL Simulation
+#define HITL_MODE           1
+#define HITL_VIRTUAL_RC  1
+
+#define HITL_TYPE_SENSOR  0x3C
+#define HITL_TYPE_RC      0x3D
+
+#if HITL_VIRTUAL_RC && !HITL_MODE
+#error "Virtual RC requires HITL"
+#endif
+
+#define UART_RX_EVENT       (1U << 0)
+#define UART_RX_ERROR       (1U << 1)
+#define UART_TX_DONE        (1U << 0)
+
+#define HITL_RX_BUFFER_SIZE 512
+#define UART_TX_TIMEOUT_MS  20U
+
+#define TELEMETRY_DIVIDER 10U
+
+// Control loop
+#define ENABLE_STABILIZATION  1
+#define ENABLE_ALT_HOLD       HITL_MODE
+
+#define ARM_SWITCH_US         1500U
+#define ALT_HOLD_SWITCH_US    1500U
+
+#define ARM_THROTTLE_MAX_US   1050U
+
+#define ALT_STALE_MS       500U
+#define MAX_ALT_PITCH_DEG  10.0f
+#define KP_ALTITUDE        0.02f
+
+#define ROLL_CMD_SIGN     1.0f
+#define PITCH_CMD_SIGN    1.0f
+
 
 /* ---- Task timing ---- */
 #define IMU_PERIOD_MS        10       // 100 Hz (sensor ODR is 104 Hz)
@@ -96,10 +132,10 @@
 
 // TODO: tune. NOTE: with all gains at 0, stabilized mode holds roll/pitch surfaces
 // at neutral and ignores the sticks. Start with small KP (~0.02) and KD = 0.
-#define KP_ROLL              0.0f
-#define KD_ROLL              0.0f
-#define KP_PITCH             0.0f
-#define KD_PITCH             0.0f
+#define KP_ROLL     0.02f
+#define KD_ROLL     0.003f
+#define KP_PITCH    0.03f
+#define KD_PITCH    0.005f
 
 #define I2C_READ_DONE       (1U << 0)
 #define I2C_READ_ERROR      (1U << 1)
@@ -107,6 +143,9 @@
 
 // When an IMU reading is treated as stale (ms)
 #define IMU_STALE_MS    100U
+
+
+
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -124,6 +163,8 @@ TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim3;
 
 UART_HandleTypeDef huart2;
+DMA_HandleTypeDef hdma_usart2_rx;
+DMA_HandleTypeDef hdma_usart2_tx;
 
 /* Definitions for defaultTask */
 osThreadId_t defaultTaskHandle;
@@ -153,12 +194,19 @@ const osThreadAttr_t rcInput_attributes = {
   .stack_size = 128 * 4,
   .priority = (osPriority_t) osPriorityAboveNormal,
 };
-/* Definitions for telemetry */
-osThreadId_t telemetryHandle;
-const osThreadAttr_t telemetry_attributes = {
-  .name = "telemetry",
+/* Definitions for uartTxTask */
+osThreadId_t uartTxTaskHandle;
+const osThreadAttr_t uartTxTask_attributes = {
+  .name = "uartTxTask",
   .stack_size = 128 * 4,
   .priority = (osPriority_t) osPriorityLow,
+};
+/* Definitions for hitlRx */
+osThreadId_t hitlRxHandle;
+const osThreadAttr_t hitlRx_attributes = {
+  .name = "hitlRx",
+  .stack_size = 256 * 4,
+  .priority = (osPriority_t) osPriorityAboveNormal,
 };
 /* Definitions for ppmFrameQueue */
 osMessageQueueId_t ppmFrameQueueHandle;
@@ -181,6 +229,25 @@ const osMessageQueueAttr_t telemetryQueue_attributes = {
   .name = "telemetryQueue"
 };
 /* USER CODE BEGIN PV */
+
+// HITL Simulation
+osMessageQueueId_t hitlRxQueueHandle;
+osMessageQueueId_t hitlTxQueueHandle;
+
+osMessageQueueId_t virtualRcQueueHandle;
+osMessageQueueId_t altitudeQueueHandle;
+
+static uint8_t uart_rx_dma_buffer[512];
+static uint8_t uart_tx_buffer[2 + sizeof(Telemetry_t)];
+
+static volatile uint32_t hitl_rx_count = 0;
+static volatile uint32_t hitl_tx_count = 0;
+
+static volatile uint32_t hitl_rx_errors = 0;
+static volatile uint32_t hitl_tx_errors = 0;
+static volatile uint32_t hitl_rx_dropped = 0;
+static volatile uint32_t hitl_rx_overruns = 0;
+
 /* ---- PPM decoder state (ISR only) ---- */
 static uint16_t ppm_buffer[NUM_CHANNELS];
 static uint8_t  ppm_channel_idx = 0;
@@ -203,6 +270,14 @@ uint8_t id_lsm6dso = 0;
 uint8_t id_lis3mdl = 0;
 uint8_t id_lps22df = 0;
 volatile uint8_t sensors_ok = 0;      // SENSOR_OK_* bits
+
+// Debug counters
+volatile uint32_t dbg_tx_task_started = 0;
+volatile uint32_t dbg_tx_dequeued = 0;
+volatile uint32_t dbg_tx_ok = 0;
+volatile uint32_t dbg_tx_busy = 0;
+volatile uint32_t dbg_tx_error = 0;
+volatile uint32_t dbg_tx_complete = 0;
 
 /* Slow sensors: telemetry only for now, not used by the controller */
 volatile int16_t mag_x;
@@ -230,16 +305,18 @@ volatile uint8_t imu_data_valid = 0;
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
+static void MX_DMA_Init(void);
 static void MX_I2C1_Init(void);
 static void MX_TIM1_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_TIM3_Init(void);
 static void MX_USART2_UART_Init(void);
 void StartDefaultTask(void *argument);
-void StartTask02(void *argument);
-void StartTask03(void *argument);
-void StartTask04(void *argument);
-void StartTask05(void *argument);
+void StartFlightControlTask(void *argument);
+void StartIMUReadTask(void *argument);
+void StartRCInputTask(void *argument);
+void StartUARTTxTask(void *argument);
+void StartHITLRx(void *argument);
 
 /* USER CODE BEGIN PFP */
 /* Sensors */
@@ -263,6 +340,63 @@ static void Queue_Overwrite(osMessageQueueId_t q, const void *msg);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+#if HITL_VIRTUAL_RC
+
+static void Publish_VirtualRC(const uint8_t *payload)
+{
+    RCInput rc;
+
+    memcpy(&rc, payload, sizeof(RCInput));
+
+    /* Validate incoming values */
+    if (rc.roll     < 1000 || rc.roll     > 2000 ||
+        rc.pitch    < 1000 || rc.pitch    > 2000 ||
+        rc.yaw      < 1000 || rc.yaw      > 2000 ||
+        rc.throttle < 1000 || rc.throttle > 2000 ||
+        rc.aux1     < 1000 || rc.aux1     > 2000 ||
+        rc.aux2     < 1000 || rc.aux2     > 2000)
+    {
+        return;
+    }
+
+    /* Use local reception time for freshness */
+    rc.tick_ms = HAL_GetTick();
+
+    Queue_Overwrite(virtualRcQueueHandle, &rc);
+}
+
+#endif
+
+// UART callbacks
+void HAL_UARTEx_RxEventCallback(
+    UART_HandleTypeDef *huart,
+    uint16_t Size)
+{
+    if (huart->Instance == USART2 &&
+        hitlRxHandle != NULL)
+    {
+        osThreadFlagsSet(hitlRxHandle, UART_RX_EVENT);
+    }
+}
+
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance == USART2 &&
+        uartTxTaskHandle != NULL)
+    {
+        osThreadFlagsSet(uartTxTaskHandle, UART_TX_DONE);
+    }
+}
+
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance == USART2 &&
+        hitlRxHandle != NULL)
+    {
+        osThreadFlagsSet(hitlRxHandle, UART_RX_ERROR);
+    }
+}
 
 // Lightweight I2C callbacks
 void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
@@ -423,12 +557,15 @@ int main(void)
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
+  MX_DMA_Init();
   MX_I2C1_Init();
   MX_TIM1_Init();
   MX_TIM2_Init();
   MX_TIM3_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
+
+#if !HITL_MODE
   servo_init();                               // TIM3: surfaces to neutral
   HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2);   // TIM2: ESC
   RCPWM_Throttle(0);
@@ -438,6 +575,8 @@ int main(void)
   // Must stay before osKernelInitialize(): FreeRTOS masks interrupts from the
   // first kernel call until the scheduler starts, which would stall HAL_Delay.
   HAL_Delay(5000);
+#endif
+
   /* USER CODE END 2 */
 
   /* Init scheduler */
@@ -469,6 +608,19 @@ int main(void)
   telemetryQueueHandle = osMessageQueueNew (64, sizeof(uint16_t), &telemetryQueue_attributes);
 
   /* USER CODE BEGIN RTOS_QUEUES */
+
+  // Recreate the existing queues 
+  ppmFrameQueueHandle = osMessageQueueNew (1, sizeof(PpmFrame_t), &ppmFrameQueue_attributes);
+
+  /* creation of imuDataQueue */
+  imuDataQueueHandle = osMessageQueueNew (1, sizeof(ImuData_t), &imuDataQueue_attributes);
+
+  /* creation of rcInputQueue */
+  rcInputQueueHandle = osMessageQueueNew (1, sizeof(RCInput), &rcInputQueue_attributes);
+
+  /* creation of telemetryQueue */
+  telemetryQueueHandle = osMessageQueueNew (64, sizeof(Telemetry_t), &telemetryQueue_attributes);
+
   // Item sizes above come from the .ioc. If CubeMX regenerates them back to
   // uint16_t, stop here instead of silently passing truncated messages around.
   if (osMessageQueueGetMsgSize(ppmFrameQueueHandle)  != sizeof(PpmFrame_t) ||
@@ -479,11 +631,50 @@ int main(void)
     Error_Handler();
   }
 
+  altitudeQueueHandle = osMessageQueueNew(
+      1, sizeof(AltitudeData_t), NULL
+  );
+
+  if (altitudeQueueHandle == NULL)
+      Error_Handler();
+
+#if HITL_MODE
+hitlTxQueueHandle = osMessageQueueNew(
+    1, sizeof(Telemetry_t), NULL
+);
+
+if (hitlTxQueueHandle == NULL)
+{
+    Error_Handler();
+}
+#endif
+
+#if !HITL_VIRTUAL_RC
   // Start PPM capture only once the queue the ISR writes into exists
   if (HAL_TIM_IC_Start_IT(&htim1, TIM_CHANNEL_1) != HAL_OK)
   {
     Error_Handler();
   }
+#endif
+  hitlRxQueueHandle = osMessageQueueNew(
+      4, sizeof(HitlRxSample_t), NULL
+  );
+
+  if (hitlRxQueueHandle == NULL)
+  {
+      Error_Handler();
+  }
+
+#if HITL_VIRTUAL_RC
+
+  virtualRcQueueHandle = osMessageQueueNew(
+      1, sizeof(RCInput), NULL
+  );
+
+  if (virtualRcQueueHandle == NULL)
+      Error_Handler();
+
+#endif
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
@@ -491,16 +682,19 @@ int main(void)
   defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
 
   /* creation of flightControl */
-  flightControlHandle = osThreadNew(StartTask02, NULL, &flightControl_attributes);
+  flightControlHandle = osThreadNew(StartFlightControlTask, NULL, &flightControl_attributes);
 
   /* creation of imuReading */
-  imuReadingHandle = osThreadNew(StartTask03, NULL, &imuReading_attributes);
+  imuReadingHandle = osThreadNew(StartIMUReadTask, NULL, &imuReading_attributes);
 
   /* creation of rcInput */
-  rcInputHandle = osThreadNew(StartTask04, NULL, &rcInput_attributes);
+  rcInputHandle = osThreadNew(StartRCInputTask, NULL, &rcInput_attributes);
 
-  /* creation of telemetry */
-  telemetryHandle = osThreadNew(StartTask05, NULL, &telemetry_attributes);
+  /* creation of uartTxTask */
+  uartTxTaskHandle = osThreadNew(StartUARTTxTask, NULL, &uartTxTask_attributes);
+
+  /* creation of hitlRx */
+  hitlRxHandle = osThreadNew(StartHITLRx, NULL, &hitlRx_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
@@ -843,6 +1037,25 @@ static void MX_USART2_UART_Init(void)
 }
 
 /**
+  * Enable DMA controller clock
+  */
+static void MX_DMA_Init(void)
+{
+
+  /* DMA controller clock enable */
+  __HAL_RCC_DMA1_CLK_ENABLE();
+
+  /* DMA interrupt init */
+  /* DMA1_Stream5_IRQn interrupt configuration */
+  HAL_NVIC_SetPriority(DMA1_Stream5_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(DMA1_Stream5_IRQn);
+  /* DMA1_Stream6_IRQn interrupt configuration */
+  HAL_NVIC_SetPriority(DMA1_Stream6_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(DMA1_Stream6_IRQn);
+
+}
+
+/**
   * @brief GPIO Initialization Function
   * @param None
   * @retval None
@@ -865,6 +1078,32 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+// Helper functions
+static float Clamp(float x, float min, float max)
+{
+    if (x < min) return min;
+    if (x > max) return max;
+
+    return x;
+}
+
+static float PWM_ToNormalized(uint16_t pwm)
+{
+    return Clamp(
+        (pwm - 1500.0f) / 500.0f,
+        -1.0f, 1.0f
+    );
+}
+
+static uint16_t Normalized_ToPWM(float u)
+{
+    u = Clamp(u, -1.0f, 1.0f);
+
+    return (uint16_t)(1500.0f + 500.0f * u);
+}
+
+
+
 /* ========================================================================== */
 /*  Sensors                                                                   */
 /* ========================================================================== */
@@ -969,6 +1208,21 @@ static void Read_LIS3MDL_Mag(void)
   // TODO: scale (6842 LSB/gauss at default +-4 gauss) + hard/soft-iron calibration
 }
 
+static void Publish_Altitude(float pressure, uint32_t tick_ms)
+{
+    if (!isfinite(pressure) || pressure <= 0.0f)
+        return;
+
+    AltitudeData_t alt = {
+        .altitude_m = 44330.0f * (
+            1.0f - powf(pressure / 1013.25f, 0.1903f)
+        ),
+        .tick_ms = tick_ms
+    };
+
+    Queue_Overwrite(altitudeQueueHandle, &alt);
+}
+
 static void Read_LPS22DF_Baro(void)
 {
 //  uint8_t raw[5];
@@ -992,6 +1246,7 @@ static void Read_LPS22DF_Baro(void)
 
   pressure_hpa = raw_press / 4096.0f;
   temp_c       = raw_temp / 100.0f;
+  Publish_Altitude(pressure_hpa, HAL_GetTick());
   // TODO: altitude estimate
 }
 
@@ -1043,9 +1298,20 @@ static void Update_Attitude_Complementary(ImuData_t *imu, float dt)
   static float est_pitch = 0.0f;
   static uint8_t initialized = 0;
 
-  float accel_roll  = atan2f(imu->ay_g, imu->az_g) * RAD_TO_DEG;
-  float accel_pitch = atan2f(-imu->ax_g,
-                             sqrtf(imu->ay_g * imu->ay_g + imu->az_g * imu->az_g)) * RAD_TO_DEG;
+  // float accel_roll  = atan2f(imu->ay_g, imu->az_g) * RAD_TO_DEG;
+  // float accel_pitch = atan2f(-imu->ax_g,
+  //                            sqrtf(imu->ay_g * imu->ay_g + imu->az_g * imu->az_g)) * RAD_TO_DEG;
+  
+  // Corresponds to forward - right - down orientation
+  float accel_roll = atan2f(
+      -imu->ay_g, -imu->az_g
+  ) * RAD_TO_DEG;
+
+  float accel_pitch = atan2f(
+      imu->ax_g,
+      sqrtf(imu->ay_g * imu->ay_g +
+            imu->az_g * imu->az_g)
+  ) * RAD_TO_DEG;
 
   if (!initialized)
   {
@@ -1062,42 +1328,6 @@ static void Update_Attitude_Complementary(ImuData_t *imu, float dt)
 
   imu->roll_deg  = est_roll;
   imu->pitch_deg = est_pitch;
-}
-
-/**
-  * FBWA (fly-by-wire A): sticks command a bank/pitch angle instead of a surface
-  * deflection. Rewrites rc->roll / rc->pitch in place so servo_mix() is unchanged.
-  *
-  * Takes rc as a pointer (not a shared global) on purpose: the flight task owns
-  * its own copy, so there's no data race with other tasks and nothing to lock.
-  *
-  * @return 1 if stabilization was applied, 0 for manual passthrough.
-  */
-static uint8_t Apply_FBWA_Stabilization(RCInput *rc, const ImuData_t *imu)
-{
-  // Mode switch on aux1. TODO: confirm aux1 is the switch channel on the transmitter.
-  if (rc->aux1 < STAB_SWITCH_US)
-    return 0;
-
-  // Map sticks (1000..2000 us) to [-1, +1]
-  float stick_roll  = (rc->roll  - 1500.0f) / 500.0f;
-  float stick_pitch = (rc->pitch - 1500.0f) / 500.0f;
-
-  float target_roll  = stick_roll  * MAX_ROLL_DEG;
-  float target_pitch = stick_pitch * MAX_PITCH_DEG;
-
-  // PD control law, normalized output
-  float roll_cmd  = KP_ROLL  * (target_roll  - imu->roll_deg)  - KD_ROLL  * imu->gx_dps;
-  float pitch_cmd = KP_PITCH * (target_pitch - imu->pitch_deg) - KD_PITCH * imu->gy_dps;
-
-  if (roll_cmd  >  1.0f) roll_cmd  =  1.0f;
-  if (roll_cmd  < -1.0f) roll_cmd  = -1.0f;
-  if (pitch_cmd >  1.0f) pitch_cmd =  1.0f;
-  if (pitch_cmd < -1.0f) pitch_cmd = -1.0f;
-
-  rc->roll  = (uint16_t)(1500.0f + roll_cmd  * 500.0f);
-  rc->pitch = (uint16_t)(1500.0f + pitch_cmd * 500.0f);
-  return 1;
 }
 
 /* ========================================================================== */
@@ -1134,193 +1364,793 @@ void StartDefaultTask(void *argument)
   /* USER CODE END 5 */
 }
 
-/* USER CODE BEGIN Header_StartTask02 */
+/* USER CODE BEGIN Header_StartFlightControlTask */
 /**
 * @brief Function implementing the flightControl thread.
-*        Fixed 100 Hz loop: latest IMU + latest RC -> failsafe -> FBWA -> mixer + ESC.
 * @param argument: Not used
 * @retval None
 */
-/* USER CODE END Header_StartTask02 */
-void StartTask02(void *argument)
+/* USER CODE END Header_StartFlightControlTask */
+void StartFlightControlTask(void *argument)
 {
-  /* USER CODE BEGIN StartTask02 */
-    ImuData_t imu = {0};
-    RCInput rc = rc_failsafe;
-
-    uint8_t have_rc = 0;
-    uint8_t have_imu = 0;
-
-    uint32_t next_wake = osKernelGetTickCount();
-
-    for (;;)
-    {
-        next_wake += MS_TO_TICKS(CONTROL_PERIOD_MS);
-
-        // Update local copies if new messages are available.
-        if (osMessageQueueGet(
-                imuDataQueueHandle, &imu, NULL, 0U) == osOK)
-        {
-            have_imu = 1;
-        }
-
-        if (osMessageQueueGet(
-                rcInputQueueHandle, &rc, NULL, 0U) == osOK)
-        {
-            have_rc = 1;
-        }
-
-        // Evaluate freshness using acquisition timestamps.
-        uint32_t now = HAL_GetTick();
-
-        uint8_t link_ok = have_rc &&
-            (now - rc.tick_ms < RC_FAILSAFE_MS);
-
-        uint8_t imu_ok = have_imu &&
-            (now - imu.tick_ms < IMU_STALE_MS);
-
-        // Record how fresh the RC and IMU are
-        rc_age_ms = have_rc
-            ? now - rc.tick_ms
-            : UINT32_MAX;
-
-        imu_age_ms = have_imu
-            ? now - imu.tick_ms
-            : UINT32_MAX;
-
-        rc_data_valid = link_ok;
-        imu_data_valid = imu_ok;
-
-        // RC failsafe takes precedence.
-        RCInput cmd = link_ok ? rc : rc_failsafe;
-
-        // Only permit stabilization with valid inputs.
-        uint8_t stab = 0;
-
-        if (link_ok && imu_ok)
-        {
-            stab = Apply_FBWA_Stabilization(&cmd, &imu);
-        }
-
-        // Actuator outputs.
-        last_out = servo_mix(&cmd);
-        last_raw_throttle = cmd.throttle;
-        last_throttle = Throttle_FromRC(cmd.throttle);
-
-        RCPWM_Throttle((uint8_t)last_throttle);
-
-        last_rc = cmd;
-
-        // Telemetry.
-        Telemetry_t t = {
-            .imu = imu,
-            .rc = cmd,
-            .servos = last_out,
-            .throttle_pct = (uint8_t)last_throttle,
-            .stab_active = stab,
-            .link_ok = link_ok
-        };
-
-        (void)osMessageQueuePut(
-            telemetryQueueHandle, &t, 0U, 0U);
-
-        osDelayUntil(next_wake);
-    }
-  /* USER CODE END StartTask02 */
-}
-
-
-/* USER CODE BEGIN Header_StartTask03 */
-/**
-* @brief Function implementing the imuReading thread.
-*        100 Hz: read LSM6DSO, update attitude, publish latest sample.
-*        Mag + baro at a slower rate (telemetry only for now).
-* @param argument: Not used
-* @retval None
-*/
-/* USER CODE END Header_StartTask03 */
-void StartTask03(void *argument)
-{
-  /* USER CODE BEGIN StartTask03 */
-  const float dt = IMU_PERIOD_MS / 1000.0f;
+  /* USER CODE BEGIN StartFlightControlTask */
+  RCInput rc = rc_failsafe;
   ImuData_t imu = {0};
-  uint32_t loop = 0;
+  AltitudeData_t alt = {0};
+
+  uint8_t have_rc = 0;
+  uint8_t have_imu = 0;
+  uint8_t have_alt = 0;
+
+  uint8_t alt_hold_active = 0;
+
+  float target_altitude = 0.0f;
+  float trim_pitch = 0.0f;
+
+  uint32_t telemetry_counter = 0;
+
+  const uint32_t period =
+      MS_TO_TICKS(CONTROL_PERIOD_MS);
+
   uint32_t next_wake = osKernelGetTickCount();
 
+  uint8_t armed = 0;
+  uint8_t arm_ready = 0;
   /* Infinite loop */
   for(;;)
   {
-    next_wake += MS_TO_TICKS(IMU_PERIOD_MS);
+  /* ==========================================
+    * 1. Read queues without blocking
+    * ========================================== */
 
-    if (Read_LSM6DSO(&imu) == HAL_OK)
+    if (osMessageQueueGet(
+            rcInputQueueHandle,
+            &rc, NULL, 0U) == osOK)
     {
-      Update_Attitude_Complementary(&imu, dt);
-      Queue_Overwrite(imuDataQueueHandle, &imu);
-      last_imu = imu;
+        have_rc = 1;
     }
 
-    if (++loop % SLOW_SENSOR_DIVIDER == 0)
+    if (osMessageQueueGet(
+            imuDataQueueHandle,
+            &imu, NULL, 0U) == osOK)
     {
-      Read_LIS3MDL_Mag();
-      Read_LPS22DF_Baro();
+        have_imu = 1;
     }
 
-    osDelayUntil(next_wake);
+    if (osMessageQueueGet(
+            altitudeQueueHandle,
+            &alt, NULL, 0U) == osOK)
+    {
+        have_alt = 1;
+    }
+
+    /* ==========================================
+      * 2. Check data freshness
+      * ========================================== */
+
+    uint32_t now = HAL_GetTick();
+
+    rc_age_ms = have_rc
+        ? now - rc.tick_ms
+        : UINT32_MAX;
+
+    imu_age_ms = have_imu
+        ? now - imu.tick_ms
+        : UINT32_MAX;
+
+    uint32_t alt_age_ms = have_alt
+        ? now - alt.tick_ms
+        : UINT32_MAX;
+
+    rc_data_valid =
+        have_rc && rc_age_ms < RC_FAILSAFE_MS;
+
+    imu_data_valid =
+        have_imu &&
+        imu_age_ms < IMU_STALE_MS &&
+        isfinite(imu.roll_deg) &&
+        isfinite(imu.pitch_deg) &&
+        isfinite(imu.gx_dps) &&
+        isfinite(imu.gy_dps);
+
+    uint8_t alt_valid =
+        have_alt &&
+        alt_age_ms < ALT_STALE_MS &&
+        isfinite(alt.altitude_m);
+
+    // Check arm/disarm state
+    if (!rc_data_valid)
+    {
+        // Disarm on RC link loss
+        armed = 0;
+        arm_ready = 0;
+    }
+    else if (rc.aux1 < ARM_SWITCH_US)
+    {
+        // Explicit disarm request
+        armed = 0;
+        arm_ready = 1;
+    }
+    else if (arm_ready)
+    {
+        // Attempt arming only once per switch transition
+        arm_ready = 0;
+
+        if (rc.throttle <= ARM_THROTTLE_MAX_US &&
+            (!ENABLE_STABILIZATION || imu_data_valid))
+        {
+            armed = 1;
+        }
+    }
+
+    /* ==========================================
+      * 3. Determine operating mode
+      * ========================================== */
+
+    RCInput cmd = rc_data_valid ? rc : rc_failsafe;
+
+    /* Stabilization enabled by configuration */
+    uint8_t stab_active =
+        ENABLE_STABILIZATION &&
+        rc_data_valid &&
+        imu_data_valid;
+
+    /* Altitude hold enabled by aux2 */
+    uint8_t alt_hold_requested =
+        ENABLE_ALT_HOLD &&
+        armed &&
+        stab_active &&
+        alt_valid &&
+        cmd.aux2 > ALT_HOLD_SWITCH_US;
+
+    /* Capture altitude when entering altitude hold */
+    if (alt_hold_requested && !alt_hold_active)
+    {
+        target_altitude = alt.altitude_m;
+
+        trim_pitch = Clamp(
+            imu.pitch_deg,
+            -MAX_ALT_PITCH_DEG,
+            MAX_ALT_PITCH_DEG
+        );
+    }
+
+    alt_hold_active = alt_hold_requested;
+
+    /* ==========================================
+      * 4. Stabilization and altitude control
+      * ========================================== */
+
+    if (stab_active)
+    {
+        float target_roll =
+            PWM_ToNormalized(cmd.roll)
+            * MAX_ROLL_DEG;
+
+        float target_pitch =
+            PWM_ToNormalized(cmd.pitch)
+            * MAX_PITCH_DEG;
+
+        /* Outer altitude controller */
+        if (alt_hold_active)
+        {
+            float altitude_error =
+                target_altitude - alt.altitude_m;
+
+            target_pitch = Clamp(
+                trim_pitch +
+                KP_ALTITUDE * altitude_error,
+                -MAX_ALT_PITCH_DEG,
+                  MAX_ALT_PITCH_DEG
+            );
+        }
+
+        /* Inner attitude controllers */
+        float roll_u =
+            KP_ROLL * (target_roll - imu.roll_deg)
+            - KD_ROLL * imu.gx_dps;
+
+        float pitch_u =
+            KP_PITCH * (target_pitch - imu.pitch_deg)
+            - KD_PITCH * imu.gy_dps;
+
+        cmd.roll = Normalized_ToPWM(
+            ROLL_CMD_SIGN * roll_u
+        );
+
+        cmd.pitch = Normalized_ToPWM(
+            PITCH_CMD_SIGN * pitch_u
+        );
+    }
+
+    /* ==========================================
+      * 5. Mix and calibrate servo outputs
+      * ========================================== */
+
+    if (!armed)
+    {
+        cmd.throttle = 1000U;
+    }
+
+
+    ServoOut out = servo_mix(&cmd);
+
+    uint8_t throttle =
+        Throttle_FromRC(cmd.throttle);
+
+    /* ==========================================
+      * 6. Physical actuator outputs
+      * ========================================== */
+
+    #if !HITL_MODE
+
+    // Call your physical servo output function here.
+
+    RCPWM_Throttle(throttle);
+
+    #endif
+
+    /* ==========================================
+      * 7. Construct and publish telemetry
+      * ========================================== */
+
+    Telemetry_t t = {0};
+
+    t.imu = imu;
+    t.rc = cmd;
+    t.servos = out;
+    t.throttle_pct = throttle;
+    t.stab_active = stab_active;
+    t.link_ok = rc_data_valid;
+
+    #if HITL_MODE
+
+    Queue_Overwrite(hitlTxQueueHandle, &t);
+
+    #else
+
+    if (++telemetry_counter >= TELEMETRY_DIVIDER)
+    {
+        telemetry_counter = 0;
+
+        osMessageQueuePut(
+            telemetryQueueHandle,
+            &t, 0U, 0U
+        );
+    }
+
+    #endif
+
+    /* Debug variables */
+    last_rc = rc;
+    last_out = out;
+    last_throttle = throttle;
+
+    /* ==========================================
+      * 8. Maintain periodic execution
+      * ========================================== */
+
+    next_wake += period;
+
+    uint32_t tick = osKernelGetTickCount();
+
+    if ((int32_t)(next_wake - tick) > 0)
+    {
+        osDelayUntil(next_wake);
+    }
+    else
+    {
+        // Missed deadline: avoid catch-up iterations.
+        next_wake = tick + period;
+        osDelayUntil(next_wake);
+    }
   }
-  /* USER CODE END StartTask03 */
+  /* USER CODE END StartFlightControlTask */
 }
 
-/* USER CODE BEGIN Header_StartTask04 */
+/* USER CODE BEGIN Header_StartIMUReadTask */
+/**
+* @brief Function implementing the imuReading thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartIMUReadTask */
+void StartIMUReadTask(void *argument)
+{
+  /* USER CODE BEGIN StartIMUReadTask */
+  ImuData_t imu = {0};
+
+  uint32_t prev_sample_ms = 0;
+  uint8_t first_sample = 1;
+  uint32_t slow_sensor_counter = 0;
+
+#if !HITL_MODE
+// Periodic if not in HITL (thus, set period and next wait)
+// If in HITL mode, sensor readings are event driven (dependent on UART Rx)
+  const uint32_t period = MS_TO_TICKS(IMU_PERIOD_MS);
+  uint32_t next_wake = osKernelGetTickCount();
+#endif
+  /* Infinite loop */
+  for(;;)
+  {
+    uint32_t sample_ms;
+
+#if HITL_MODE
+
+    /* Wait for simulated sensor measurements */
+    HitlRxSample_t sample;
+
+    if (osMessageQueueGet(
+            hitlRxQueueHandle,
+            &sample,
+            NULL,
+            MS_TO_TICKS(20)) != osOK)
+    {
+        continue;
+    }
+
+    imu.ax_g = sample.sensors.ax_g;
+    imu.ay_g = sample.sensors.ay_g;
+    imu.az_g = sample.sensors.az_g;
+
+    imu.gx_dps = sample.sensors.gx_dps;
+    imu.gy_dps = sample.sensors.gy_dps;
+    imu.gz_dps = sample.sensors.gz_dps;
+
+    // Local timestamp for freshness checks
+    imu.tick_ms = sample.rx_tick_ms;
+
+    // Simulation timestamp for integration
+    sample_ms = sample.sensors.sim_tick_ms;
+
+#else
+
+    /* Maintain periodic acquisition */
+    uint32_t now = osKernelGetTickCount();
+
+    if ((int32_t)(next_wake - now) > 0)
+    {
+        osDelayUntil(next_wake);
+    }
+    else
+    {
+        // Resynchronize if we missed the deadline
+        next_wake = now;
+    }
+
+    next_wake += period;
+
+    /* Read physical accelerometer and gyroscope */
+    if (Read_LSM6DSO(&imu) != HAL_OK)
+    {
+        continue;
+    }
+
+    sample_ms = imu.tick_ms;
+
+#endif
+
+    /* Calculate actual sample interval */
+    float dt = IMU_PERIOD_MS / 1000.0f;
+
+    if (!first_sample)
+    {
+        uint32_t elapsed_ms = sample_ms - prev_sample_ms;
+
+        if (elapsed_ms == 0)
+            continue;
+
+        dt = elapsed_ms / 1000.0f;
+    }
+
+    prev_sample_ms = sample_ms;
+    first_sample = 0;
+
+    /* Estimate attitude */
+    Update_Attitude_Complementary(&imu, dt);
+
+    /* Publish to flight control task */
+    Queue_Overwrite(imuDataQueueHandle, &imu);
+
+    /* Debug / live-watch variable */
+    last_imu = imu;
+
+    /* Read slower sensors at approximately 10 Hz */
+    if (++slow_sensor_counter >= SLOW_SENSOR_DIVIDER)
+    {
+        slow_sensor_counter = 0;
+
+#if HITL_MODE
+
+        pressure_hpa = sample.sensors.pressure_pa / 100.0f;
+        temp_c = sample.sensors.temperature_c;
+
+        Publish_Altitude(pressure_hpa, sample.rx_tick_ms);
+
+        // Simulated magnetometer data is available
+        // in sample.sensors.mx_uT, my_uT, mz_uT.
+
+#else
+
+        Read_LIS3MDL_Mag();
+        Read_LPS22DF_Baro();
+
+#endif
+        }
+  }
+  /* USER CODE END StartIMUReadTask */
+}
+
+/* USER CODE BEGIN Header_StartRCInputTask */
 /**
 * @brief Function implementing the rcInput thread.
-*        Waits for PPM frames from the ISR, maps channels to RCInput.
 * @param argument: Not used
 * @retval None
 */
-/* USER CODE END Header_StartTask04 */
-void StartTask04(void *argument)
+/* USER CODE END Header_StartRCInputTask */
+void StartRCInputTask(void *argument)
 {
-  /* USER CODE BEGIN StartTask04 */
-  PpmFrame_t frame;
-  RCInput rc;
+  /* USER CODE BEGIN StartRCInputTask */
+	RCInput rc;
 
+#if !HITL_VIRTUAL_RC
+	PpmFrame_t frame;
+#endif
   /* Infinite loop */
   for(;;)
   {
-    if (osMessageQueueGet(ppmFrameQueueHandle, &frame, NULL, osWaitForever) == osOK)
+
+#if HITL_VIRTUAL_RC
+
+    /* Receive virtual RC command from UART */
+    if (osMessageQueueGet(
+            virtualRcQueueHandle,
+            &rc,
+            NULL,
+            osWaitForever) != osOK)
     {
-      rc = RC_FromPpm(&frame);
-      // TODO: deadband / expo / trims here
-      Queue_Overwrite(rcInputQueueHandle, &rc);
+        continue;
     }
+
+#else
+
+    /* Receive decoded physical PPM frame */
+    if (osMessageQueueGet(
+            ppmFrameQueueHandle,
+            &frame,
+            NULL,
+            osWaitForever) != osOK)
+    {
+        continue;
+    }
+
+    /* Convert PPM channels into RCInput */
+    rc = RC_FromPpm(&frame);
+
+#endif
+
+    /* Publish latest RC command */
+    Queue_Overwrite(rcInputQueueHandle, &rc);
   }
-  /* USER CODE END StartTask04 */
+  /* USER CODE END StartRCInputTask */
 }
 
-/* USER CODE BEGIN Header_StartTask05 */
+/* USER CODE BEGIN Header_StartUARTTxTask */
 /**
-* @brief Function implementing the telemetry thread.
+* @brief Function implementing the uartTxTask thread.
 * @param argument: Not used
 * @retval None
 */
-/* USER CODE END Header_StartTask05 */
-void StartTask05(void *argument)
+/* USER CODE END Header_StartUARTTxTask */
+void StartUARTTxTask(void *argument)
 {
-  /* USER CODE BEGIN StartTask05 */
-  Telemetry_t t;
+  /* USER CODE BEGIN StartUARTTxTask */
+  Telemetry_t packet;
+  uint32_t telemetry_counter = 0;
 
+#if HITL_MODE
+    osThreadSetPriority(
+        osThreadGetId(), osPriorityAboveNormal
+    );
+
+    osMessageQueueId_t txQueue = hitlTxQueueHandle;
+#else
+    osThreadSetPriority(
+        osThreadGetId(), osPriorityLow
+    );
+
+    osMessageQueueId_t txQueue = telemetryQueueHandle;
+#endif
+
+    dbg_tx_task_started++;
   /* Infinite loop */
   for(;;)
   {
-    if (osMessageQueueGet(telemetryQueueHandle, &t, NULL, osWaitForever) == osOK)
+    // Wait for a new control cycle's telemetry
+    if (osMessageQueueGet(
+          txQueue,
+          &packet,
+          NULL,
+          osWaitForever) != osOK)
     {
-      // TODO: format + send over huart2 (or log to SD).
-      // Note: snprintf with %f needs a much bigger stack than 128*4 bytes,
-      // and -u _printf_float in the linker flags. Consider sending binary instead.
-      (void)t;
+        continue;
+    }
+    dbg_tx_dequeued++;
+
+    // Add sentinel
+    uart_tx_buffer[0] = 0xAA;
+    uart_tx_buffer[1] = 0x55;
+
+    // Serialize telemetry directly into DMA buffer
+    memcpy(
+        &uart_tx_buffer[2],
+        &packet,
+        sizeof(packet)
+    );
+
+    // Clear trailing struct padding byte
+    uart_tx_buffer[sizeof(uart_tx_buffer) - 1] = 0;
+
+    // Clear any previous completion flag
+    osThreadFlagsClear(UART_TX_DONE);
+
+    // Begin nonblocking DMA transmission
+    HAL_StatusTypeDef status = HAL_UART_Transmit_DMA(
+      &huart2,
+      uart_tx_buffer,
+      sizeof(uart_tx_buffer)
+    );
+
+    if (status != HAL_OK) {
+      hitl_tx_errors++;
+      dbg_tx_error++;
+      continue;
+    } else {
+      dbg_tx_ok++;
+    }
+
+
+    // Block until the UART finishes transmitting
+    uint32_t flags = osThreadFlagsWait(
+        UART_TX_DONE,
+        osFlagsWaitAny,
+        MS_TO_TICKS(UART_TX_TIMEOUT_MS)
+    );
+
+    if (flags & osFlagsError)
+    {
+        hitl_tx_errors++;
+
+        // Stop outstanding transmission before reusing buffer
+        if (HAL_UART_AbortTransmit(&huart2) != HAL_OK)
+            osThreadExit();
+
+        continue;
+    }
+
+    hitl_tx_count++;
+  }
+  /* USER CODE END StartUARTTxTask */
+}
+
+/* USER CODE BEGIN Header_StartHITLRx */
+/**
+* @brief Function implementing the hitlRx thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartHITLRx */
+void StartHITLRx(void *argument)
+{
+  /* USER CODE BEGIN StartHITLRx */
+  static const uint8_t sentinel_prefix[] = {
+      0xA5, 0x5A, 0xC3
+  };
+
+  uint8_t payload[sizeof(SensorPacket_t)];
+
+  uint16_t read_pos = 0;
+  uint16_t payload_idx = 0;
+  uint16_t payload_size = 0;
+
+  uint8_t sentinel_idx = 0;
+  uint8_t packet_type = 0;
+
+  HitlRxSample_t sample;
+
+  if (!HITL_MODE)
+      osThreadExit();
+
+  // Start continuous circular DMA reception
+  if (HAL_UARTEx_ReceiveToIdle_DMA(
+          &huart2,
+          uart_rx_dma_buffer,
+          HITL_RX_BUFFER_SIZE) != HAL_OK)
+  {
+      hitl_rx_errors++;
+      osThreadExit();
+  }
+
+  uint32_t last_drain_ms = HAL_GetTick();
+  /* Infinite loop */
+  for(;;)
+  {
+    // Wake on UART/DMA event, or periodically as a fallback
+    uint32_t flags = osThreadFlagsWait(
+        UART_RX_EVENT | UART_RX_ERROR,
+        osFlagsWaitAny,
+        MS_TO_TICKS(5)
+    );
+
+    // Recover from UART reception errors
+    if (!(flags & osFlagsError) &&
+        (flags & UART_RX_ERROR))
+    {
+        hitl_rx_errors++;
+
+        if (HAL_UART_AbortReceive(&huart2) != HAL_OK)
+            osThreadExit();
+
+        read_pos = 0;
+        payload_idx = 0;
+        sentinel_idx = 0;
+
+        osThreadFlagsClear(
+            UART_RX_EVENT | UART_RX_ERROR
+        );
+
+        if (HAL_UARTEx_ReceiveToIdle_DMA(
+                &huart2,
+                uart_rx_dma_buffer,
+                HITL_RX_BUFFER_SIZE) != HAL_OK)
+        {
+            osThreadExit();
+        }
+
+        last_drain_ms = HAL_GetTick();
+        continue;
+    }
+
+    // Determine the DMA's current write position
+    uint16_t write_pos =
+        HITL_RX_BUFFER_SIZE -
+        __HAL_DMA_GET_COUNTER(&hdma_usart2_rx);
+
+    write_pos %= HITL_RX_BUFFER_SIZE;
+
+    uint32_t now_ms = HAL_GetTick();
+
+    // Conservative overrun protection at 115200 baud
+    if ((uint32_t)(now_ms - last_drain_ms) >= 40U)
+    {
+        hitl_rx_overruns++;
+
+        read_pos = write_pos;
+        payload_idx = 0;
+        sentinel_idx = 0;
+        payload_size = 0;
+        packet_type = 0;
+    }
+
+    last_drain_ms = now_ms;
+
+    // Process all newly received bytes
+    while (read_pos != write_pos)
+    {
+        uint8_t byte =
+            ((volatile uint8_t *)uart_rx_dma_buffer)[read_pos];
+
+        read_pos = (read_pos + 1) % HITL_RX_BUFFER_SIZE;
+
+        /* ==========================================
+        * State 1: Search for common sentinel prefix
+        * ========================================== */
+
+        if (sentinel_idx < sizeof(sentinel_prefix))
+        {
+            if (byte == sentinel_prefix[sentinel_idx])
+            {
+                sentinel_idx++;
+            }
+            else
+            {
+                sentinel_idx =
+                    (byte == sentinel_prefix[0]) ? 1 : 0;
+            }
+
+            continue;
+        }
+
+        /* ==========================================
+        * State 2: Determine packet type and length
+        * ========================================== */
+
+        if (sentinel_idx == sizeof(sentinel_prefix))
+        {
+            switch (byte)
+            {
+                case HITL_TYPE_SENSOR:
+                    payload_size = sizeof(SensorPacket_t);
+                    break;
+
+                case HITL_TYPE_RC:
+                    payload_size = sizeof(RCInput);
+                    break;
+
+                default:
+                    // Invalid packet type; restart search
+                    sentinel_idx =
+                        (byte == sentinel_prefix[0]) ? 1 : 0;
+
+                    continue;
+            }
+
+            packet_type = byte;
+            payload_idx = 0;
+            sentinel_idx++;
+
+            continue;
+        }
+
+        /* ==========================================
+        * State 3: Accumulate payload
+        * ========================================== */
+
+        payload[payload_idx++] = byte;
+
+        if (payload_idx < payload_size)
+            continue;
+
+        /* ==========================================
+        * State 4: Dispatch complete packet
+        * ========================================== */
+
+        switch (packet_type)
+        {
+            case HITL_TYPE_SENSOR:
+
+                memcpy(
+                    &sample.sensors,
+                    payload,
+                    sizeof(SensorPacket_t)
+                );
+
+                sample.rx_tick_ms = HAL_GetTick();
+
+                if (osMessageQueuePut(
+                        hitlRxQueueHandle,
+                        &sample,
+                        0U,
+                        0U) != osOK)
+                {
+                    hitl_rx_dropped++;
+                }
+                else
+                {
+                    hitl_rx_count++;
+                }
+
+                break;
+
+            case HITL_TYPE_RC:
+
+#if HITL_VIRTUAL_RC
+
+                Publish_VirtualRC(payload);
+
+#endif
+
+                break;
+        }
+
+        /* Reset parser for next packet */
+        payload_idx = 0;
+        payload_size = 0;
+        sentinel_idx = 0;
+        packet_type = 0;
     }
   }
-  /* USER CODE END StartTask05 */
+  /* USER CODE END StartHITLRx */
 }
 
 /**

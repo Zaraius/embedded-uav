@@ -12,7 +12,4 @@ typedef struct {
     uint16_t aux2;
     uint32_t tick_ms;
 } RCInput;
-
-
-
 #endif
