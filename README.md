@@ -8,6 +8,13 @@ Custom flight control software for an electric RC MQ-9 Reaper model.
 
 We started with an almost-ready-to-fly balsa and wood kit, then added the motor, electronics, sensors, and flight control software ourselves. The controller implements Fly-By-Wire A: stick inputs set roll and pitch targets, while a control loop reads the IMU and commands the servos to hold those targets.
 
+## Wiring
+
+![Wiring diagram](wiring_diagram.png)
+
+## System diagram
+![System Diagram](uav_system_diagram.png)
+
 ## Parts
 
 | Part | Component |
@@ -15,7 +22,7 @@ We started with an almost-ready-to-fly balsa and wood kit, then added the motor,
 | Airframe | Balsa and wood kit |
 | IMU | Pololu AltIMU-10 v6 |
 | Motor | SunnySky X2216 brushless motor, 880 KV |
-| ESC | ZTW Beatle Series 60A ESC SBEC |
+| ESC | ZTW Beatles Series 60A ESC SBEC |
 | Propeller | APC 09045EP Thin Electric Pusher Propeller, 9 x 4.5 |
 | Battery | HOOVO 3S LiPo, 11.1 V 3000 mAh |
 | Microcontroller | STM32 Nucleo-F446RE |
@@ -26,9 +33,7 @@ We started with an almost-ready-to-fly balsa and wood kit, then added the motor,
 
 And super glue. A lot of super glue.
 
-## Wiring
 
-![Wiring diagram](wiring_diagram.png)
 
 ## RTOS tasks
 
@@ -72,9 +77,8 @@ HITL sends simulated sensor and RC packets over UART to the Nucleo. The UART rec
 ![HITL Simulaor](hitl_simulator.png)
 Add simulator captures and video or GIFs here.
 
-## System diagram
 
-Add a diagram showing the PPM receiver, UART/HITL link, RTOS tasks, queues, sensors, control loop, and actuator outputs.
+
 
 ## Reflection and AI usage:
 
