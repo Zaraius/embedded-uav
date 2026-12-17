@@ -623,19 +623,6 @@ int main(void)
   telemetryQueueHandle = osMessageQueueNew (64, sizeof(Telemetry_t), &telemetryQueue_attributes);
 
   /* USER CODE BEGIN RTOS_QUEUES */
-
-  // Recreate the existing queues 
-  ppmFrameQueueHandle = osMessageQueueNew (1, sizeof(PpmFrame_t), &ppmFrameQueue_attributes);
-
-  /* creation of imuDataQueue */
-  imuDataQueueHandle = osMessageQueueNew (1, sizeof(ImuData_t), &imuDataQueue_attributes);
-
-  /* creation of rcInputQueue */
-  rcInputQueueHandle = osMessageQueueNew (1, sizeof(RCInput), &rcInputQueue_attributes);
-
-  /* creation of telemetryQueue */
-  telemetryQueueHandle = osMessageQueueNew (64, sizeof(Telemetry_t), &telemetryQueue_attributes);
-
   // Item sizes above come from the .ioc. If CubeMX regenerates them back to
   // uint16_t, stop here instead of silently passing truncated messages around.
   if (osMessageQueueGetMsgSize(ppmFrameQueueHandle)  != sizeof(PpmFrame_t) ||
