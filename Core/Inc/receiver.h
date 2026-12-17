@@ -1,5 +1,5 @@
-#ifndef RC_INPUT_H
-#define RC_INPUT_H
+#ifndef RC_RECEIVER_H
+#define RC_RECEIVER_H
 
 #include <stdint.h>
 

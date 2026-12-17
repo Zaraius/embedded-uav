@@ -155,7 +155,7 @@ def capture_state():
         "y": (lat - lat0) * 111320
     }
 
-SERIAL_PORT = "/dev/tty.usbmodem12103"
+SERIAL_PORT = "/dev/tty.usbmodem212103"
 BAUD_RATE = 115200
 
 SENTINEL = b"\xAA\x55"  # Change to match firmware
