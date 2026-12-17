@@ -13,7 +13,7 @@
   * in the root directory of this software component.
   * If no LICENSE file comes with this software, it is provided AS-IS.
   *
-  ******************************************************************************
+  **************************	****************************************************
   */
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
@@ -421,6 +421,17 @@ int main(void)
   /* Configure the system clock */
   SystemClock_Config();
 
+#if SERVO_TEST_MODE
+  MX_GPIO_Init();
+  MX_TIM3_Init();
+  servo_init();
+
+  for (;;)
+  {
+    servo_test_update(HAL_GetTick());
+    HAL_Delay(10);
+  }
+#else
   /* USER CODE BEGIN SysInit */
 
   /* USER CODE END SysInit */
@@ -535,6 +546,7 @@ int main(void)
     /* USER CODE BEGIN 3 */
   }
   /* USER CODE END 3 */
+#endif
 }
 
 /**

@@ -3,20 +3,40 @@
 
 #include "stm32f4xx_hal.h"
 #include "receiver.h"
+#include <stdint.h>
 
-#define LEFT_AILERON_CHANNEL  TIM_CHANNEL_1
-#define RIGHT_AILERON_CHANNEL TIM_CHANNEL_2
-#define RUDDER_CHANNEL        TIM_CHANNEL_3
-#define ELEVATOR_CHANNEL      TIM_CHANNEL_4
+#define LEFT_AILERON_CHANNEL  TIM_CHANNEL_3
+#define RIGHT_AILERON_CHANNEL TIM_CHANNEL_1
+#define LEFT_RUDDERVATOR_CHANNEL  TIM_CHANNEL_2
+#define RIGHT_RUDDERVATOR_CHANNEL  TIM_CHANNEL_4
 
-#define SERVO_MIN_US 1000
-#define SERVO_MAX_US 2000
+typedef enum {
+	SERVO_LEFT_AILERON = 0,
+	SERVO_RIGHT_AILERON,
+	SERVO_LEFT_RUDDERVATOR,
+	SERVO_RIGHT_RUDDERVATOR,
+	SERVO_COUNT
+} ServoIndex;
+
+typedef struct {
+	uint16_t min_us;
+	uint16_t max_us;
+	uint16_t trim_us;
+	uint8_t reverse;
+} ServoCalibration;
+
+extern ServoCalibration servo_calibration[SERVO_COUNT];
+
+/* Bench test: enable and select one surface, then rebuild and power the servos. */
+#define SERVO_TEST_MODE 1
+#define SERVO_TEST_SERVO SERVO_LEFT_RUDDERVATOR
+#define SERVO_TEST_INTERVAL_MS 1000U
 
 typedef struct {
 	uint16_t left_aileron;
 	uint16_t right_aileron;
-	uint16_t rudder;
-	uint16_t elevator;
+	uint16_t left_ruddervator;
+	uint16_t right_ruddervator;
 } ServoOut;
 
 void servo_init(void);
@@ -25,7 +45,9 @@ ServoOut servo_mix(const RCInput* rc);
 
 void servo_set(uint16_t left_aileron,
                uint16_t right_aileron,
-               uint16_t rudder,
-               uint16_t elevator);
+			   uint16_t left_ruddervator,
+			   uint16_t right_ruddervator);
+
+ServoOut servo_test_update(uint32_t now_ms);
 
 #endif
