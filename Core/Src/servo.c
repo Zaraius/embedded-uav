@@ -4,8 +4,8 @@ extern TIM_HandleTypeDef htim3;
 
 ServoCalibration servo_calibration[SERVO_COUNT] = {
     [SERVO_LEFT_AILERON] = {900, 2100, 1500, 1},
-    [SERVO_RIGHT_AILERON] = {900, 2100, 1500, 0},
-    [SERVO_LEFT_RUDDERVATOR] = {1100, 2000, 1500, 0},
+    [SERVO_RIGHT_AILERON] = {900, 2100, 1500, 1},
+    [SERVO_LEFT_RUDDERVATOR] = {1100, 2000, 1500, 1},
     [SERVO_RIGHT_RUDDERVATOR] = {1100, 2000, 1500, 0}
 };
 

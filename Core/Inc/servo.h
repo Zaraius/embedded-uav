@@ -28,7 +28,7 @@ typedef struct {
 extern ServoCalibration servo_calibration[SERVO_COUNT];
 
 /* Bench test: enable and select one surface, then rebuild and power the servos. */
-#define SERVO_TEST_MODE 1
+#define SERVO_TEST_MODE 0
 #define SERVO_TEST_SERVO SERVO_LEFT_RUDDERVATOR
 #define SERVO_TEST_INTERVAL_MS 1000U
 

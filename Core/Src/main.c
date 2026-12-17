@@ -472,16 +472,16 @@ int main(void)
 
   /* Create the queue(s) */
   /* creation of ppmFrameQueue */
-  ppmFrameQueueHandle = osMessageQueueNew (1, sizeof(uint16_t), &ppmFrameQueue_attributes);
+  ppmFrameQueueHandle = osMessageQueueNew (1, sizeof(PpmFrame_t), &ppmFrameQueue_attributes);
 
   /* creation of imuDataQueue */
-  imuDataQueueHandle = osMessageQueueNew (1, sizeof(uint16_t), &imuDataQueue_attributes);
+  imuDataQueueHandle = osMessageQueueNew (1, sizeof(ImuData_t), &imuDataQueue_attributes);
 
   /* creation of rcInputQueue */
-  rcInputQueueHandle = osMessageQueueNew (1, sizeof(uint16_t), &rcInputQueue_attributes);
+  rcInputQueueHandle = osMessageQueueNew (1, sizeof(RCInput), &rcInputQueue_attributes);
 
   /* creation of telemetryQueue */
-  telemetryQueueHandle = osMessageQueueNew (64, sizeof(uint16_t), &telemetryQueue_attributes);
+  telemetryQueueHandle = osMessageQueueNew (64, sizeof(Telemetry_t), &telemetryQueue_attributes);
 
   /* USER CODE BEGIN RTOS_QUEUES */
   // Item sizes above come from the .ioc. If CubeMX regenerates them back to
