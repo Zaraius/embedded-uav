@@ -1149,6 +1149,13 @@ static uint16_t Normalized_ToPWM(float u)
     return (uint16_t)(1500.0f + 500.0f * u);
 }
 
+static float Wrap180(float angle)
+{
+    while (angle > 180.0f) angle -= 360.0f;
+    while (angle < -180.0f) angle += 360.0f;
+    return angle;
+}
+
 
 
 /* ========================================================================== */
@@ -1345,14 +1352,8 @@ static void Update_Attitude_Complementary(ImuData_t *imu, float dt)
   static float est_pitch = 0.0f;
   static uint8_t initialized = 0;
 
-  // float accel_roll  = atan2f(imu->ay_g, imu->az_g) * RAD_TO_DEG;
-  // float accel_pitch = atan2f(-imu->ax_g,
-  //                            sqrtf(imu->ay_g * imu->ay_g + imu->az_g * imu->az_g)) * RAD_TO_DEG;
-  
-  // Corresponds to forward - right - down orientation
-  float accel_roll = atan2f(
-      -imu->ay_g, -imu->az_g
-  ) * RAD_TO_DEG;
+  // Accel convention: level roll is zero, positive roll is +Y toward down.
+  float accel_roll = atan2f(imu->ay_g, imu->az_g) * RAD_TO_DEG;
 
   float accel_pitch = atan2f(
       imu->ax_g,
@@ -1372,6 +1373,8 @@ static void Update_Attitude_Complementary(ImuData_t *imu, float dt)
     est_roll  = COMP_FILTER_ALPHA * (est_roll  + imu->gx_dps * dt) + (1.0f - COMP_FILTER_ALPHA) * accel_roll;
     est_pitch = COMP_FILTER_ALPHA * (est_pitch + imu->gy_dps * dt) + (1.0f - COMP_FILTER_ALPHA) * accel_pitch;
   }
+
+  est_roll = Wrap180(est_roll);
 
   imu->roll_deg  = est_roll;
   imu->pitch_deg = est_pitch;
@@ -1616,8 +1619,10 @@ void StartFlightControlTask(void *argument)
         }
 
         /* Inner attitude controllers */
+        float roll_error = Wrap180(target_roll - imu.roll_deg);
+
         float roll_u =
-            KP_ROLL * (target_roll - imu.roll_deg)
+            KP_ROLL * roll_error
             - KD_ROLL * imu.gx_dps;
 
         float pitch_u =
