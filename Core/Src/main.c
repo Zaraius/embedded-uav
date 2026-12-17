@@ -133,7 +133,7 @@
 
 /* ---- Attitude / stabilization ---- */
 #define RAD_TO_DEG           57.2957795f
-#define ROLL_MOUNT_BIAS_DEG  1.75f
+#define ROLL_MOUNT_BIAS_DEG  0.65f
 #define COMP_FILTER_ALPHA    0.95f    // 95% gyro / 5% accel; shorten only after flight logs
 
 // Cap target angles so we don't flip the plane
@@ -552,7 +552,7 @@ int main(void)
 
   /* USER CODE BEGIN 1 */
   // Check watchdog reset
-  watchdog_reset = __HAL_RCC_GET_FLAG(RCC_FLAG_IWDGRST) != RESET;
+	watchdog_reset = __HAL_RCC_GET_FLAG(RCC_FLAG_IWDGRST) != RESET;
   __HAL_RCC_CLEAR_RESET_FLAGS();
   /* USER CODE END 1 */
 
