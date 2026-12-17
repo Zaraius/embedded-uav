@@ -49,4 +49,34 @@ typedef struct
   uint8_t   link_ok;       /* 0 = RC failsafe active */
 } Telemetry_t;
 
+typedef struct
+{
+    float ax_g, ay_g, az_g;
+    float gx_dps, gy_dps, gz_dps;
+
+    float mx_uT, my_uT, mz_uT;
+
+    float pressure_pa;
+    float temperature_c;
+    float altitude_m;
+
+    uint32_t sim_tick_ms;
+
+} SensorPacket_t;
+
+typedef struct
+{
+    float altitude_m;
+    uint32_t tick_ms;
+
+} AltitudeData_t;
+
+typedef struct
+{
+    SensorPacket_t sensors;
+    uint32_t rx_tick_ms;
+
+} HitlRxSample_t;
+
+
 #endif /* FLIGHT_TYPES_H */

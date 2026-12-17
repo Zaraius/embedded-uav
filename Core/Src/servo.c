@@ -49,18 +49,24 @@ void servo_init(void)
 
 ServoOut servo_mix(const RCInput *rc)
 {
-    int32_t roll = (int32_t)rc->roll - 1500;
+    int32_t roll  = (int32_t)rc->roll  - 1500;
     int32_t pitch = (int32_t)rc->pitch - 1500;
-    int32_t yaw = (int32_t)rc->yaw - 1500;
+    int32_t yaw   = (int32_t)rc->yaw   - 1500;
+
     ServoOut out = {
-        pulse_from_deflection(-roll, SERVO_LEFT_AILERON),
-        pulse_from_deflection(roll, SERVO_RIGHT_AILERON),
-        pulse_from_deflection(pitch + yaw, SERVO_LEFT_RUDDERVATOR),
-        pulse_from_deflection(pitch - yaw, SERVO_RIGHT_RUDDERVATOR)
+        .left_aileron = pulse_from_deflection(
+            -roll, SERVO_LEFT_AILERON),
+
+        .right_aileron = pulse_from_deflection(
+            roll, SERVO_RIGHT_AILERON),
+
+        .left_vtail = pulse_from_deflection(
+            pitch + yaw, SERVO_LEFT_RUDDERVATOR),
+
+        .right_vtail = pulse_from_deflection(
+            pitch - yaw, SERVO_RIGHT_RUDDERVATOR)
     };
 
-    servo_set(out.left_aileron, out.right_aileron,
-              out.left_ruddervator, out.right_ruddervator);
     return out;
 }
 
@@ -113,12 +119,12 @@ ServoOut servo_test_update(uint32_t now_ms)
     {
     case SERVO_LEFT_AILERON:  out.left_aileron = pulse; break;
     case SERVO_RIGHT_AILERON: out.right_aileron = pulse; break;
-    case SERVO_LEFT_RUDDERVATOR:  out.left_ruddervator = pulse; break;
-    case SERVO_RIGHT_RUDDERVATOR: out.right_ruddervator = pulse; break;
+    case SERVO_LEFT_RUDDERVATOR:  out.left_vtail = pulse; break;
+    case SERVO_RIGHT_RUDDERVATOR: out.right_vtail = pulse; break;
     default: break;
     }
 
     servo_set(out.left_aileron, out.right_aileron,
-              out.left_ruddervator, out.right_ruddervator);
+              out.left_vtail, out.right_vtail);
     return out;
 }

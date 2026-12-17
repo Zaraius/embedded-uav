@@ -1,9 +1,9 @@
 #ifndef SERVO_H
 #define SERVO_H
-
 #include "stm32f4xx_hal.h"
 #include "receiver.h"
 #include <stdint.h>
+
 
 #define LEFT_AILERON_CHANNEL  TIM_CHANNEL_3
 #define RIGHT_AILERON_CHANNEL TIM_CHANNEL_1
@@ -32,11 +32,12 @@ extern ServoCalibration servo_calibration[SERVO_COUNT];
 #define SERVO_TEST_SERVO SERVO_LEFT_RUDDERVATOR
 #define SERVO_TEST_INTERVAL_MS 1000U
 
-typedef struct {
-	uint16_t left_aileron;
-	uint16_t right_aileron;
-	uint16_t left_ruddervator;
-	uint16_t right_ruddervator;
+typedef struct
+{
+    uint16_t left_aileron;
+    uint16_t right_aileron;
+    uint16_t left_vtail;
+    uint16_t right_vtail;
 } ServoOut;
 
 void servo_init(void);
@@ -45,8 +46,8 @@ ServoOut servo_mix(const RCInput* rc);
 
 void servo_set(uint16_t left_aileron,
                uint16_t right_aileron,
-			   uint16_t left_ruddervator,
-			   uint16_t right_ruddervator);
+               uint16_t left_vtail,
+               uint16_t right_vtail);
 
 ServoOut servo_test_update(uint32_t now_ms);
 
