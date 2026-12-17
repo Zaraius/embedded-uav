@@ -16,7 +16,7 @@ stop_event = threading.Event()
 
 VIRTUAL_RC = True
 
-STICK_DEFLECTION = 250  # PWM deviation from neutral
+STICK_DEFLECTION = 500  # PWM deviation from neutral
 THROTTLE_STEP = 50      # 5% per key press
 
 rc_lock = threading.Lock()
@@ -287,6 +287,19 @@ def apply_telemetry(packet):
     elevator = (lv + rv) / 2
     rudder = (lv - rv) / 2
 
+    accel_roll = np.degrees(np.arctan2(
+        -packet["ay_g"],
+        -packet["az_g"]
+    ))
+
+    print(
+        f"True: {fdm['attitude/phi-deg']:.2f} | "
+        f"Estimated: {packet['roll_deg']:.2f} | "
+        f"Accel: {accel_roll:.2f} | "
+        f"Gyro: {packet['gx_dps']:.2f} | "
+        f"Stab: {packet['stab_active']}"
+    )
+
     throttle = packet["throttle_pct"] / 100.0
 
     fdm["fcs/aileron-cmd-norm"] = aileron
@@ -372,7 +385,7 @@ fdm = jsbsim.FGFDMExec(None)
 fdm.load_model("c172p")
 fdm.set_dt(DT)
 
-fdm["ic/h-sl-ft"] = 3000.0
+fdm["ic/h-sl-ft"] = 8000.0
 fdm["ic/vc-kts"] = 100.0
 fdm["ic/gamma-deg"] = 0.0
 fdm["ic/phi-deg"] = 0.0

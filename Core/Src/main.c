@@ -45,7 +45,7 @@
 
 // HITL Simulation
 #define HITL_MODE           1
-#define HITL_VIRTUAL_RC  1
+#define HITL_VIRTUAL_RC  0
 #define HITL_PHYSICAL_SERVOS 1
 
 #define HITL_TYPE_SENSOR  0x3C
@@ -125,7 +125,7 @@
 
 /* ---- Attitude / stabilization ---- */
 #define RAD_TO_DEG           57.2957795f
-#define COMP_FILTER_ALPHA    0.98f    // TODO: 98% gyro / 2% accel -> ~0.5 s time constant at 100 Hz; revisit after flight logs
+#define COMP_FILTER_ALPHA    0.999f    // TODO: 98% gyro / 2% accel -> ~0.5 s time constant at 100 Hz; revisit after flight logs
 
 // Cap target angles so we don't flip the plane
 #define MAX_ROLL_DEG         45.0f
@@ -133,7 +133,7 @@
 
 // TODO: tune. NOTE: with all gains at 0, stabilized mode holds roll/pitch surfaces
 // at neutral and ignores the sticks. Start with small KP (~0.02) and KD = 0.
-#define KP_ROLL     0.02f
+#define KP_ROLL     0.1f
 #define KD_ROLL     0.003f
 #define KP_PITCH    0.03f
 #define KD_PITCH    0.005f
@@ -158,6 +158,8 @@
 /* Private variables ---------------------------------------------------------*/
 
 I2C_HandleTypeDef hi2c1;
+
+IWDG_HandleTypeDef hiwdg;
 
 TIM_HandleTypeDef htim1;
 TIM_HandleTypeDef htim2;
@@ -249,6 +251,8 @@ static volatile uint32_t hitl_tx_errors = 0;
 static volatile uint32_t hitl_rx_dropped = 0;
 static volatile uint32_t hitl_rx_overruns = 0;
 
+uint8_t watchdog_reset = 0;
+
 /* ---- PPM decoder state (ISR only) ---- */
 static uint16_t ppm_buffer[NUM_CHANNELS];
 static uint8_t  ppm_channel_idx = 0;
@@ -312,6 +316,7 @@ static void MX_TIM1_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_TIM3_Init(void);
 static void MX_USART2_UART_Init(void);
+static void MX_IWDG_Init(void);
 void StartDefaultTask(void *argument);
 void StartFlightControlTask(void *argument);
 void StartIMUReadTask(void *argument);
@@ -537,7 +542,9 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
+  // Check watchdog reset
+  watchdog_reset = __HAL_RCC_GET_FLAG(RCC_FLAG_IWDGRST) != RESET;
+  __HAL_RCC_CLEAR_RESET_FLAGS();
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -546,23 +553,15 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-
+#ifdef DEBUG
+  // Don't use watchdog if in debug mode
+    __HAL_DBGMCU_FREEZE_IWDG();
+#endif
   /* USER CODE END Init */
 
   /* Configure the system clock */
   SystemClock_Config();
 
-#if SERVO_TEST_MODE
-  MX_GPIO_Init();
-  MX_TIM3_Init();
-  servo_init();
-
-  for (;;)
-  {
-    servo_test_update(HAL_GetTick());
-    HAL_Delay(10);
-  }
-#else
   /* USER CODE BEGIN SysInit */
 
   /* USER CODE END SysInit */
@@ -575,6 +574,7 @@ int main(void)
   MX_TIM2_Init();
   MX_TIM3_Init();
   MX_USART2_UART_Init();
+  MX_IWDG_Init();
   /* USER CODE BEGIN 2 */
 
 /* Initialize physical control surfaces */
@@ -589,7 +589,12 @@ int main(void)
 
     Sensors_Init();
 
-    HAL_Delay(5000);
+    // If a watchdog reset triggered, we're likely in the air
+    // Blocking delay would be bad in this case
+    if (!watchdog_reset) {
+          HAL_Delay(5000);
+    }
+
 #endif
 
   /* USER CODE END 2 */
@@ -611,16 +616,16 @@ int main(void)
 
   /* Create the queue(s) */
   /* creation of ppmFrameQueue */
-  ppmFrameQueueHandle = osMessageQueueNew (1, sizeof(PpmFrame_t), &ppmFrameQueue_attributes);
+  ppmFrameQueueHandle = osMessageQueueNew (1, sizeof(uint16_t), &ppmFrameQueue_attributes);
 
   /* creation of imuDataQueue */
-  imuDataQueueHandle = osMessageQueueNew (1, sizeof(ImuData_t), &imuDataQueue_attributes);
+  imuDataQueueHandle = osMessageQueueNew (1, sizeof(uint16_t), &imuDataQueue_attributes);
 
   /* creation of rcInputQueue */
-  rcInputQueueHandle = osMessageQueueNew (1, sizeof(RCInput), &rcInputQueue_attributes);
+  rcInputQueueHandle = osMessageQueueNew (1, sizeof(uint16_t), &rcInputQueue_attributes);
 
   /* creation of telemetryQueue */
-  telemetryQueueHandle = osMessageQueueNew (64, sizeof(Telemetry_t), &telemetryQueue_attributes);
+  telemetryQueueHandle = osMessageQueueNew (64, sizeof(uint16_t), &telemetryQueue_attributes);
 
   /* USER CODE BEGIN RTOS_QUEUES */
   // Item sizes above come from the .ioc. If CubeMX regenerates them back to
@@ -727,7 +732,6 @@ if (hitlTxQueueHandle == NULL)
     /* USER CODE BEGIN 3 */
   }
   /* USER CODE END 3 */
-#endif
 }
 
 /**
@@ -747,9 +751,10 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI|RCC_OSCILLATORTYPE_LSI;
   RCC_OscInitStruct.HSIState = RCC_HSI_ON;
   RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
+  RCC_OscInitStruct.LSIState = RCC_LSI_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI;
   RCC_OscInitStruct.PLL.PLLM = 16;
@@ -808,6 +813,34 @@ static void MX_I2C1_Init(void)
   /* USER CODE BEGIN I2C1_Init 2 */
 
   /* USER CODE END I2C1_Init 2 */
+
+}
+
+/**
+  * @brief IWDG Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_IWDG_Init(void)
+{
+
+  /* USER CODE BEGIN IWDG_Init 0 */
+
+  /* USER CODE END IWDG_Init 0 */
+
+  /* USER CODE BEGIN IWDG_Init 1 */
+
+  /* USER CODE END IWDG_Init 1 */
+  hiwdg.Instance = IWDG;
+  hiwdg.Init.Prescaler = IWDG_PRESCALER_32;
+  hiwdg.Init.Reload = 499;
+  if (HAL_IWDG_Init(&hiwdg) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN IWDG_Init 2 */
+
+  /* USER CODE END IWDG_Init 2 */
 
 }
 
@@ -1492,22 +1525,37 @@ void StartFlightControlTask(void *argument)
 
     RCInput cmd = rc_data_valid ? rc : rc_failsafe;
 
-    /* Stabilization enabled by configuration */
-    uint8_t stab_active =
-        ENABLE_STABILIZATION &&
-        rc_data_valid &&
-        imu_data_valid;
+    /* Requested operating modes */
+    uint8_t stab_requested =
+        ENABLE_STABILIZATION;
 
-    /* Altitude hold enabled by aux2 */
     uint8_t alt_hold_requested =
         ENABLE_ALT_HOLD &&
         armed &&
-        stab_active &&
-        alt_valid &&
+        stab_requested &&
+        rc_data_valid &&
         cmd.aux2 > ALT_HOLD_SWITCH_US;
 
+    /* Determine whether required data is missing */
+    uint8_t failsafe_required =
+        !rc_data_valid ||
+        (stab_requested && !imu_data_valid) ||
+        (alt_hold_requested && !alt_valid);
+
+    /* Determine which controllers can actually run */
+    uint8_t stab_active =
+        stab_requested &&
+        rc_data_valid &&
+        imu_data_valid &&
+        !failsafe_required;
+
+    uint8_t alt_hold_next =
+        alt_hold_requested &&
+        stab_active &&
+        alt_valid;
+
     /* Capture altitude when entering altitude hold */
-    if (alt_hold_requested && !alt_hold_active)
+    if (alt_hold_next && !alt_hold_active)
     {
         target_altitude = alt.altitude_m;
 
@@ -1518,7 +1566,7 @@ void StartFlightControlTask(void *argument)
         );
     }
 
-    alt_hold_active = alt_hold_requested;
+    alt_hold_active = alt_hold_next;
 
     /* ==========================================
       * 4. Stabilization and altitude control
@@ -1567,25 +1615,33 @@ void StartFlightControlTask(void *argument)
     }
 
     /* ==========================================
-      * 5. Mix and calibrate servo outputs
-      * ========================================== */
+    * 5. Apply failsafe and disarm overrides
+    * ========================================== */
+
+    if (failsafe_required)
+    {
+        cmd.throttle = 1000U;
+        cmd.pitch    = 1500U;
+        cmd.roll     = 1500U;
+        cmd.yaw      = 1500U;
+    }
 
     if (!armed)
     {
         cmd.throttle = 1000U;
     }
 
-
+    /* Mix and convert final commands */
     ServoOut out = servo_mix(&cmd);
 
     uint8_t throttle =
         Throttle_FromRC(cmd.throttle);
 
     /* ==========================================
-      * 6. Physical actuator outputs
-      * ========================================== */
+    * 6. Physical actuator outputs
+    * ========================================== */
 
-#if !HITL_MODE || HITL_PHYSICAL_SERVOS
+    #if !HITL_MODE || HITL_PHYSICAL_SERVOS
 
     servo_set(
         out.left_aileron,
@@ -1594,13 +1650,13 @@ void StartFlightControlTask(void *argument)
         out.right_vtail
     );
 
-#endif
+    #endif
 
-#if !HITL_MODE
+    #if !HITL_MODE
 
     RCPWM_Throttle(throttle);
 
-#endif
+    #endif
 
     /* ==========================================
       * 7. Construct and publish telemetry
@@ -1645,6 +1701,10 @@ void StartFlightControlTask(void *argument)
     next_wake += period;
 
     uint32_t tick = osKernelGetTickCount();
+
+    // Feed the watchdog only on successful control task run
+    // Watchdog alive even if data is stale --- software checks deal with stale data
+    HAL_IWDG_Refresh(&hiwdg);
 
     if ((int32_t)(next_wake - tick) > 0)
     {
