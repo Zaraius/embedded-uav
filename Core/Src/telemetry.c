@@ -7,7 +7,7 @@
 #include <string.h>
 #include "receiver.h"
 #include "servo.h"
-#include "flight_types.h"   // queue message types + NUM_CHANNELS
+#include "flight_types.h" // queue message types + NUM_CHANNELS
 #include "flight_config.h"
 
 extern UART_HandleTypeDef huart2;

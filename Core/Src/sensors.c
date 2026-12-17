@@ -12,12 +12,12 @@
 
 extern I2C_HandleTypeDef hi2c1;
 
-/* ---- Task timing ---- */
-#define IMU_PERIOD_MS 10       // 100 Hz (sensor ODR is 104 Hz)
-#define SLOW_SENSOR_DIVIDER 10       // mag + baro read every 10th IMU cycle (10 Hz)
+// task timing
+#define IMU_PERIOD_MS 10 // 100 Hz (sensor ODR is 104 Hz)
+#define SLOW_SENSOR_DIVIDER 10 // mag + baro read every 10th IMU cycle (10 Hz)
 
 
-#define I2C_TIMEOUT_MS 10       // never HAL_MAX_DELAY in a task: a stuck bus would hang it forever
+#define I2C_TIMEOUT_MS 10 // never HAL_MAX_DELAY in a task: a stuck bus would hang it forever
 
 // 8-bit shifted addresses (default SA0/SA1 high)
 #define LSM6DSO_ADDR (0x6B << 1)
@@ -55,8 +55,7 @@ extern I2C_HandleTypeDef hi2c1;
 
 //stabilization 
 #define RAD_TO_DEG 57.2957795f
-//#define COMP_FILTER_ALPHA 0.999f // Gyro weight
-#define COMP_FILTER_ALPHA 0.95f // Gyro weight now trusts gyro 95%, higher accel caused drift 
+#define COMP_FILTER_ALPHA 0.95f // 95 percent gyro, 5 percent accelerometer
 
 
 #define I2C_READ_DONE (1U << 0)
@@ -148,13 +147,13 @@ static HAL_StatusTypeDef I2C_Read_IT_Wait(
     uint8_t *data,
     uint16_t size)
 {
-    // Persistent buffer: must remain valid if a transfer times out.
+    // Keep the buffer alive when a transfer times out.
     static uint8_t rx_buffer[12];
 
     if (size > sizeof(rx_buffer) || i2c_faulted)
         return HAL_ERROR;
 
-    // Remove flags left over from previous transactions.
+    // Clear flags left by previous transactions.
     osThreadFlagsClear(I2C_READ_FLAGS);
 
     HAL_StatusTypeDef status = HAL_I2C_Mem_Read_IT(
@@ -172,7 +171,7 @@ static HAL_StatusTypeDef I2C_Read_IT_Wait(
         return status;
     }
 
-    // Sleep until the ISR signals completion or error.
+    // Wait for the ISR to finish or report an error.
     uint32_t flags = osThreadFlagsWait(
         I2C_READ_FLAGS,
         osFlagsWaitAny,
@@ -183,7 +182,7 @@ static HAL_StatusTypeDef I2C_Read_IT_Wait(
     {
         i2c_read_timeouts++;
 
-        // Prevent another transaction until the bus is recovered.
+        // Stop trying to use the bus until reset.
         i2c_faulted = 1;
         return HAL_TIMEOUT;
     }
@@ -196,7 +195,7 @@ static HAL_StatusTypeDef I2C_Read_IT_Wait(
         return HAL_ERROR;
     }
 
-    // Successful transaction: copy the result to the caller.
+    // Copy the completed transfer to the caller.
     memcpy(data, rx_buffer, size);
 
     return HAL_OK;
@@ -311,7 +310,7 @@ static void Update_Attitude_Complementary(ImuData_t *imu, float dt)
   static float est_pitch = 0.0f;
   static uint8_t initialized = 0;
 
-  // Accel convention: level roll is zero, positive roll is +Y toward down.
+  // Level roll is zero; positive roll tilts +Y toward the ground.
   float accel_roll = Wrap180(
       atan2f(imu->ay_g, imu->az_g) * RAD_TO_DEG
   );
@@ -324,7 +323,7 @@ static void Update_Attitude_Complementary(ImuData_t *imu, float dt)
 
   if (!initialized)
   {
-    // Seed from the accelerometer so we don't start at 0 and slowly converge
+    // Start with the measured angle instead of converging from zero.
     est_roll = accel_roll;
     est_pitch = accel_pitch;
     initialized = 1;
@@ -350,19 +349,18 @@ void Sensors_Run(void)
   uint32_t slow_sensor_counter = 0;
 
 #if !HITL_MODE
-// Periodic if not in HITL (thus, set period and next wait)
-// If in HITL mode, sensor readings are event driven (dependent on UART Rx)
+// Physical sensors run on a fixed schedule.
   const uint32_t period = MS_TO_TICKS(IMU_PERIOD_MS);
   uint32_t next_wake = osKernelGetTickCount();
 #endif
-  /* Infinite loop */
+  // Infinite loop
   for(;;)
   {
     uint32_t sample_ms;
 
 #if HITL_MODE
 
-    /* Wait for simulated sensor measurements */
+    // Wait for simulated sensor measurements.
     HitlRxSample_t sample;
 
     if (osMessageQueueGet(
@@ -390,7 +388,7 @@ void Sensors_Run(void)
 
 #else
 
-    /* Maintain periodic acquisition */
+    // Wait for the next physical sensor sample.
     uint32_t now = osKernelGetTickCount();
 
     if ((int32_t)(next_wake - now) > 0)
@@ -399,13 +397,13 @@ void Sensors_Run(void)
     }
     else
     {
-        // resynchronize if we missed the deadline
+        // Resynchronize after a missed deadline.
         next_wake = now;
     }
 
     next_wake += period;
 
-    /* Read physical accelerometer and gyroscope */
+    // Read physical accelerometer and gyroscope.
     if (Read_LSM6DSO(&imu) != HAL_OK)
     {
         continue;
@@ -415,7 +413,7 @@ void Sensors_Run(void)
 
 #endif
 
-    /* Calculate actual sample interval */
+    // Calculate the actual sample interval.
     float dt = IMU_PERIOD_MS / 1000.0f;
 
     if (!first_sample)
@@ -431,16 +429,16 @@ void Sensors_Run(void)
     prev_sample_ms = sample_ms;
     first_sample = 0;
 
-    /* Estimate attitude */
+    // Estimate attitude
     Update_Attitude_Complementary(&imu, dt);
 
-    /* Publish to flight control task */
+    // Publish to the flight control task.
     Queue_Overwrite(imuDataQueueHandle, &imu);
 
-    /* Debug / live-watch variable */
+    // Debug snapshot
     last_imu = imu;
 
-    /* Read slower sensors at approximately 10 Hz */
+    // Read the magnetometer and barometer at 10 Hz.
     if (++slow_sensor_counter >= SLOW_SENSOR_DIVIDER)
     {
         slow_sensor_counter = 0;

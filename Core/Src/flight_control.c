@@ -9,7 +9,7 @@
 #include "flight_types.h"
 #include "flight_config.h"
 
-/* Objects defined in main.c. */
+// Shared debug and hardware objects
 extern IWDG_HandleTypeDef hiwdg;
 extern uint8_t watchdog_reset;
 extern volatile uint32_t rc_age_ms, imu_age_ms;
@@ -40,7 +40,6 @@ static float Clamp(float x, float min, float max)
 {
     if (x < min) return min;
     if (x > max) return max;
-
     return x;
 }
 
@@ -55,7 +54,6 @@ static float PWM_ToNormalized(uint16_t pwm)
 static uint16_t Normalized_ToPWM(float u)
 {
     u = Clamp(u, -1.0f, 1.0f);
-
     return (uint16_t)(1500.0f + 500.0f * u);
 }
 
@@ -113,8 +111,8 @@ static void CheckFreshness(FlightState *s)
     uint32_t alt_age_ms = s->have_alt
         ? now - s->alt.tick_ms
         : UINT32_MAX;
-    
-    // aux1 too close to RC_FAILSAFE_AUX_US indicates failsafe output from the receiver
+
+    // AUX1 at 1500 us indicates the receiver's failsafe output.
     uint8_t receiver_failsafe =
       s->have_rc &&
       s->rc.aux1 >= (RC_FAILSAFE_AUX_US - RC_FAILSAFE_AUX_TOL_US) &&
@@ -141,7 +139,6 @@ static void CheckFreshness(FlightState *s)
 
 static void UpdateArming(FlightState *s)
 {
-    // Check arm/disarm state
     if (!rc_data_valid)
     {
         // Disarm on RC link loss
@@ -171,7 +168,7 @@ static void SelectMode(FlightState *s)
 {
     s->cmd = rc_data_valid ? s->rc : rc_failsafe;
 
-    /* Requested operating modes */
+    // Requested operating modes
     uint8_t stab_requested =
         ENABLE_STABILIZATION;
 
@@ -182,13 +179,13 @@ static void SelectMode(FlightState *s)
         rc_data_valid &&
         s->cmd.aux2 > ALT_HOLD_SWITCH_US;
 
-    /* Determine whether required data is missing */
+    // Determine whether required data is missing.
     s->failsafe_required =
         !rc_data_valid ||
         (stab_requested && !imu_data_valid) ||
         (alt_hold_requested && !s->alt_valid);
 
-    /* Determine which controllers can actually run */
+    // Determine which controllers can actually run.
     s->stab_active =
         stab_requested &&
         rc_data_valid &&
@@ -200,7 +197,7 @@ static void SelectMode(FlightState *s)
         s->stab_active &&
         s->alt_valid;
 
-    /* Capture altitude when entering altitude hold */
+    // Capture altitude when entering altitude hold.
     if (alt_hold_next && !s->alt_hold_active)
     {
         s->target_altitude = s->alt.altitude_m;
@@ -227,7 +224,7 @@ static void ApplyStabilization(FlightState *s)
             PWM_ToNormalized(s->cmd.pitch)
             * MAX_PITCH_DEG;
 
-        /* Outer altitude controller */
+        // Outer altitude controller
         if (s->alt_hold_active)
         {
             float altitude_error =
@@ -241,7 +238,7 @@ static void ApplyStabilization(FlightState *s)
             );
         }
 
-        /* Inner attitude controllers */
+        // Inner attitude controllers
         float roll_error = Wrap180(target_roll - s->imu.roll_deg);
         float roll_u =
             KP_ROLL * roll_error
@@ -279,12 +276,11 @@ static void ApplyOverrides(FlightState *s)
 
 static void WriteOutputs(FlightState *s)
 {
-    /* Mix and convert final commands */
+    // Mix and convert final commands
     s->out = servo_mix(&s->cmd);
 
     s->throttle =
         Throttle_FromRC(s->cmd.throttle);
-
 
 #if !HITL_MODE || HITL_PHYSICAL_SERVOS
 
@@ -365,8 +361,8 @@ void FlightControl_Run(void)
 
         uint32_t tick = osKernelGetTickCount();
 
-        // Feed the watchdog only on successful control task run
-        // Watchdog alive even if data is stale --- software checks deal with stale data
+        // Keep the watchdog alive while the control loop runs.
+        // Software freshness checks handle stale sensor and RC data.
         HAL_IWDG_Refresh(&hiwdg);
 
         if ((int32_t)(next_wake - tick) > 0)
