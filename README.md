@@ -1,50 +1,80 @@
 # Embedded UAV
 
-A custom flight control software for Electric predator B UAV RC plane
+Custom flight control software for an electric RC MQ-9 Reaper model.
 
-demo video
+![Demo video](demo.gif)
 
-# Project Overview
+## Project overview
 
-In this project we took an Almost-Ready-To-Fly model of the MQ-9 Reaper and made it, well, fly.
-We assembled the kit and added our own microcontroller with flight controling software as well as sensors and motors. We implmented our own version of Fly-By-Wire A where it translates the stick and throttle inputs into coordinated pitch, roll, yaw, and speed commands while actively stabilizing the airframe.
+We started with an almost-ready-to-fly balsa and wood kit, then added the motor, electronics, sensors, and flight control software ourselves. The controller implements Fly-By-Wire A: stick inputs set roll and pitch targets, while a control loop reads the IMU and commands the servos to hold those targets.
 
-BOM:
-Bulsa and wood kit
-IMU: Pololu AltIMU-10 v6
-Motor: SunnySky X2216 Brushless Motor (880 KV)
-ESC: ZTW Beatle Series 60A ESC SBEC
+## Parts
 
-Propeller: APC 09045EP Thin Electric Pusher Propeller, 9 x 4.5
-Battery: HOOVO 3S Lipo Battery, 11.1V 3000mAh
-MicroController: Nucleo F446RE
-Buck Converter: lm2596
-Servo: 4x Emax es09MD
-RC Receiver: FlySky FS-i A6B
-RC Transmitter: Flysky FS-i6
+| Part | Component |
+|---|---|
+| Airframe | Balsa and wood kit |
+| IMU | Pololu AltIMU-10 v6 |
+| Motor | SunnySky X2216 brushless motor, 880 KV |
+| ESC | ZTW Beatle Series 60A ESC SBEC |
+| Propeller | APC 09045EP Thin Electric Pusher Propeller, 9 x 4.5 |
+| Battery | HOOVO 3S LiPo, 11.1 V 3000 mAh |
+| Microcontroller | STM32 Nucleo-F446RE |
+| Buck converter | LM2596 |
+| Servos | 4x EMAX ES09MD |
+| Receiver | FlySky FS-iA6B |
+| Transmitter | FlySky FS-i6 |
 
-(in small font) super glue. lots and lots of super glue
+And super glue. A lot of super glue.
 
-RTOS:
-We have rtos tasks, 1,2,3... queues(1,2,3)
+## Wiring
 
-Servo stuff. setting trim of motors, briefly talk about how we tested this. set them to 1500 and then connected the horn and in servo test mode switched between min and max with a period of 1 second
+![Wiring diagram](wiring_diagram.png)
 
+## RTOS tasks
 
-### HITL
-maybe combine hitl and flight sim idk prob not
-mention uart here
-### Flight sim testing
+The code uses FreeRTOS tasks to keep sensor reads, control, telemetry, and hardware input from blocking one another.
 
-talk about test_jsb.py... 
-add some images or gifs
+- `flightControl`: runs the stabilization and altitude-hold control loop, applies failsafe rules, mixes the servo commands, and refreshes the watchdog.
+- `imuReading`: reads the accelerometer and gyroscope, estimates roll and pitch, and publishes IMU samples.
+- `rcInput`: decodes PPM pulses from the receiver or receives virtual RC input in HITL mode.
+- `uartTxTask`: sends telemetry packets through UART in HITL mode or through the normal telemetry queue.
+- `hitlRx`: receives HITL sensor and RC packets from the UART link.
+- `defaultTask`: periodically records free stack space for the application tasks.
 
-### System diagram:
+The main data queues are:
 
-Diagram with RTOS components:
+- `ppmFrameQueue`: complete PPM frames from the timer capture interrupt.
+- `imuDataQueue`: the latest IMU sample and attitude estimate.
+- `rcInputQueue`: the latest converted RC input.
+- `telemetryQueue`: telemetry snapshots for UART transmission.
+- `altitudeQueue`: the latest barometric altitude estimate.
 
+The queues that hold one item use overwrite behavior, so an old control sample cannot delay newer sensor or RC data.
 
+## Code layout
 
+- `main.c` initializes the STM32 peripherals and starts the RTOS threads and queues.
+- `sensors.c` initializes and reads the IMU, magnetometer, and barometer. It also runs the complementary attitude filter.
+- `rc_input.c` contains the PPM decoder and passes RC data into the control system.
+- `flight_control.c` checks sensor and RC freshness, handles arming and failsafe behavior, and applies stabilization.
+- `servo.c` maps control outputs to the two ailerons and two V-tail surfaces, with per-servo trim, limits, and reversal settings.
+- `telemetry.c` builds and sends the telemetry packets.
+- `hitl.c` handles the HITL UART packet interface for simulated sensors and virtual RC input.
+- `app_rtos.c` creates and checks RTOS queues and records stack usage.
+
+## Servo setup and testing
+
+The servo test mode moved each surface repeatedly between its measured limits. We set all surfaces to `1500 us`, connected the servo horns at the neutral position, and then cycled a single selected servo between minimum and maximum every second. This gave us a quick way to check direction, trim, travel, and whether a surface was binding.
+
+## HITL and flight simulation
+
+HITL sends simulated sensor and RC packets over UART to the Nucleo. The UART receiver and HITL tasks handle packet framing and publish the received samples to the normal flight-control queues. Our JSBSim test script, `test_jsb.py`, provides the simulation side and is useful for checking control behavior without moving the physical plane.
+![HITL Simulaor](hitl_simulator.png)
+Add simulator captures and video or GIFs here.
+
+## System diagram
+
+Add a diagram showing the PPM receiver, UART/HITL link, RTOS tasks, queues, sensors, control loop, and actuator outputs.
 
 ## Reflection and AI usage:
 
