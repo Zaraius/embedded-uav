@@ -90,6 +90,7 @@
 
 /* ---- Task timing ---- */
 #define IMU_PERIOD_MS        10       // 100 Hz (sensor ODR is 104 Hz)
+#define IMU_GYRO_CAL_SAMPLES 200
 #define CONTROL_PERIOD_MS    10       // 100 Hz
 #define SLOW_SENSOR_DIVIDER  10       // mag + baro read every 10th IMU cycle (10 Hz)
 
@@ -132,7 +133,7 @@
 
 /* ---- Attitude / stabilization ---- */
 #define RAD_TO_DEG           57.2957795f
-#define COMP_FILTER_ALPHA    0.999f    // TODO: 98% gyro / 2% accel -> ~0.5 s time constant at 100 Hz; revisit after flight logs
+#define COMP_FILTER_ALPHA    0.95f    // 95% gyro / 5% accel; shorten only after flight logs
 
 // Cap target angles so we don't flip the plane
 #define MAX_ROLL_DEG         45.0f
@@ -1759,6 +1760,14 @@ void StartIMUReadTask(void *argument)
   uint8_t first_sample = 1;
   uint32_t slow_sensor_counter = 0;
 
+  float gyro_bias_gx = 0.0f;
+  float gyro_bias_gy = 0.0f;
+  float gyro_bias_gz = 0.0f;
+  float gyro_cal_gx_sum = 0.0f;
+  float gyro_cal_gy_sum = 0.0f;
+  float gyro_cal_gz_sum = 0.0f;
+  uint16_t gyro_cal_count = 0;
+  // ponytail: assumes the board is still for 200 samples at startup; repeat calibration if it moves
 #if !HITL_MODE
 // Periodic if not in HITL (thus, set period and next wait)
 // If in HITL mode, sensor readings are event driven (dependent on UART Rx)
@@ -1822,6 +1831,28 @@ void StartIMUReadTask(void *argument)
     }
 
     sample_ms = imu.tick_ms;
+
+    // Startup-only calibration; no filter integration until 200 static samples are averaged.
+    if (gyro_cal_count < IMU_GYRO_CAL_SAMPLES)
+    {
+      gyro_cal_gx_sum += imu.gx_dps;
+      gyro_cal_gy_sum += imu.gy_dps;
+      gyro_cal_gz_sum += imu.gz_dps;
+      gyro_cal_count++;
+
+      if (gyro_cal_count == IMU_GYRO_CAL_SAMPLES)
+      {
+        gyro_bias_gx = gyro_cal_gx_sum / IMU_GYRO_CAL_SAMPLES;
+        gyro_bias_gy = gyro_cal_gy_sum / IMU_GYRO_CAL_SAMPLES;
+        gyro_bias_gz = gyro_cal_gz_sum / IMU_GYRO_CAL_SAMPLES;
+      }
+
+      continue;
+    }
+
+    imu.gx_dps -= gyro_bias_gx;
+    imu.gy_dps -= gyro_bias_gy;
+    imu.gz_dps -= gyro_bias_gz;
 
 #endif
 
