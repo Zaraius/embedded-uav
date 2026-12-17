@@ -140,7 +140,7 @@ const osMessageQueueAttr_t telemetryQueue_attributes = {
 
 uint8_t watchdog_reset = 0;
 
-/* ---- Debug / live-watch only (written by tasks, not read back by the code) ---- */
+//debug
 volatile int      last_throttle = 0;
 volatile int      last_raw_throttle = 0;
 RCInput           last_rc;
@@ -173,7 +173,7 @@ void StartUARTTxTask(void *argument);
 void StartHITLRx(void *argument);
 
 /* USER CODE BEGIN PFP */
-/* RC / outputs */
+//RC / outputs
 void RCPWM_Throttle(uint8_t throttle);
 
 /* USER CODE END PFP */
@@ -713,11 +713,8 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
-/* ========================================================================== */
-/*  ESC output                                                                */
-/* ========================================================================== */
 
-/* 0..100 % -> 1000..2000 us on the ESC (TIM2 CH2, 1 tick = 1 us) */
+// 0-100% = 1000-2000 us on esc
 void RCPWM_Throttle(uint8_t throttle)
 {
   if (throttle > 100)

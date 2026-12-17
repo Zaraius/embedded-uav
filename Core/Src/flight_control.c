@@ -66,7 +66,6 @@ static float Wrap180(float angle)
     return angle;
 }
 
-/* 1000..2000 us -> 0..100 % */
 static uint8_t Throttle_FromRC(uint16_t pulse_us)
 {
   int32_t pct = ((int32_t)pulse_us - 1000) / 10;
@@ -215,7 +214,7 @@ static void SelectMode(FlightState *s)
 
     s->alt_hold_active = alt_hold_next;
 }
-
+//fbwa
 static void ApplyStabilization(FlightState *s)
 {
     if (s->stab_active)

@@ -13,55 +13,55 @@
 extern I2C_HandleTypeDef hi2c1;
 
 /* ---- Task timing ---- */
-#define IMU_PERIOD_MS        10       // 100 Hz (sensor ODR is 104 Hz)
-#define SLOW_SENSOR_DIVIDER  10       // mag + baro read every 10th IMU cycle (10 Hz)
+#define IMU_PERIOD_MS 10       // 100 Hz (sensor ODR is 104 Hz)
+#define SLOW_SENSOR_DIVIDER 10       // mag + baro read every 10th IMU cycle (10 Hz)
 
-/* ---- I2C ---- */
-#define I2C_TIMEOUT_MS       10       // never HAL_MAX_DELAY in a task: a stuck bus would hang it forever
+
+#define I2C_TIMEOUT_MS 10       // never HAL_MAX_DELAY in a task: a stuck bus would hang it forever
 
 // 8-bit shifted addresses (default SA0/SA1 high)
-#define LSM6DSO_ADDR         (0x6B << 1)
-#define LIS3MDL_ADDR         (0x1E << 1)
-#define LPS22DF_ADDR         (0x5D << 1)
+#define LSM6DSO_ADDR (0x6B << 1)
+#define LIS3MDL_ADDR (0x1E << 1)
+#define LPS22DF_ADDR (0x5D << 1)
 
-#define WHO_AM_I_REG         0x0F
+#define WHO_AM_I_REG 0x0F
 #define LSM6DSO_WHO_AM_I_VAL 0x6C
 #define LIS3MDL_WHO_AM_I_VAL 0x3D
 #define LPS22DF_WHO_AM_I_VAL 0xB4
 
 /* LSM6DSO accel + gyro */
-#define LSM6DSO_CTRL1_XL     0x10
-#define LSM6DSO_CTRL2_G      0x11
-#define LSM6DSO_OUTX_L_G     0x22     // gyro XYZ (6 bytes) then accel XYZ (6 bytes)
-#define LSM6DSO_ODR_104HZ    0x40     // 104 Hz, default full scale (+-2 g / 250 dps)
-#define LSM6DSO_ACCEL_G_PER_LSB   0.000061f   // +-2 g
-#define LSM6DSO_GYRO_DPS_PER_LSB  0.00875f    // 250 dps
+#define LSM6DSO_CTRL1_XL 0x10
+#define LSM6DSO_CTRL2_G 0x11
+#define LSM6DSO_OUTX_L_G 0x22 // gyro XYZ (6 bytes) then accel XYZ (6 bytes)
+#define LSM6DSO_ODR_104HZ 0x40// 104 Hz, default full scale (+-2 g / 250 dps)
+#define LSM6DSO_ACCEL_G_PER_LSB 0.000061f   // +-2 g
+#define LSM6DSO_GYRO_DPS_PER_LSB 0.00875f    // 250 dps
 
 /* LIS3MDL magnetometer */
-#define LIS3MDL_CTRL_REG3    0x22
-#define LIS3MDL_OUT_X_L      0x28
-#define LIS3MDL_AUTO_INC     0x80     // LIS3MDL needs the MSB set for multi-byte reads
-#define LIS3MDL_CONTINUOUS   0x00
+#define LIS3MDL_CTRL_REG3 0x22
+#define LIS3MDL_OUT_X_L 0x28
+#define LIS3MDL_AUTO_INC 0x80 // LIS3MDL needs the MSB set for multi-byte reads
+#define LIS3MDL_CONTINUOUS 0x00
 
 /* LPS22DF barometer */
-#define LPS22DF_CTRL_REG1    0x10
+#define LPS22DF_CTRL_REG1 0x10
 #define LPS22DF_PRESS_OUT_XL 0x28     // 3 bytes pressure + 2 bytes temperature
-#define LPS22DF_CFG          0x18     // TODO: comment said 25 Hz, but ODR bits 0011 = 10 Hz per datasheet table (25 Hz = 0x20). Verify.
+#define LPS22DF_CFG 0x18
 
 /* sensors_ok bits */
-#define SENSOR_OK_IMU        (1U << 0)
-#define SENSOR_OK_MAG        (1U << 1)
-#define SENSOR_OK_BARO       (1U << 2)
+#define SENSOR_OK_IMU (1U << 0)
+#define SENSOR_OK_MAG (1U << 1)
+#define SENSOR_OK_BARO (1U << 2)
 
-/* ---- Attitude / stabilization ---- */
-#define RAD_TO_DEG           57.2957795f
-//#define COMP_FILTER_ALPHA    0.999f    // Gyro weight
-#define COMP_FILTER_ALPHA    0.95f    // Gyro weight
+//stabilization 
+#define RAD_TO_DEG 57.2957795f
+//#define COMP_FILTER_ALPHA 0.999f // Gyro weight
+#define COMP_FILTER_ALPHA 0.95f // Gyro weight now trusts gyro 95%, higher accel caused drift 
 
 
-#define I2C_READ_DONE       (1U << 0)
-#define I2C_READ_ERROR      (1U << 1)
-#define I2C_READ_FLAGS      (I2C_READ_DONE | I2C_READ_ERROR)
+#define I2C_READ_DONE (1U << 0)
+#define I2C_READ_ERROR (1U << 1)
+#define I2C_READ_FLAGS (I2C_READ_DONE | I2C_READ_ERROR)
 
 static float Wrap180(float angle)
 {
@@ -70,11 +70,11 @@ static float Wrap180(float angle)
   return angle;
 }
 
-ImuData_t         last_imu;
+ImuData_t last_imu;
 uint8_t id_lsm6dso = 0;
 uint8_t id_lis3mdl = 0;
 uint8_t id_lps22df = 0;
-volatile uint8_t sensors_ok = 0;      // SENSOR_OK_* bits
+volatile uint8_t sensors_ok = 0; // SENSOR_OK_* bits
 
 /* Slow sensor measurements */
 volatile int16_t mag_x;
@@ -111,8 +111,7 @@ void HAL_I2C_ErrorCallback(I2C_HandleTypeDef *hi2c)
 
 /**
   * One-time sensor setup: check WHO_AM_I and write config registers.
-  * Called once from main() before the scheduler starts (used to be done on
-  * every loop iteration).
+  * Called once from main() before the scheduler starts (used to be done on every loop iteration).
   */
 void Sensors_Init(void)
 {
@@ -126,7 +125,6 @@ void Sensors_Init(void)
   if (id_lsm6dso == LSM6DSO_WHO_AM_I_VAL) sensors_ok |= SENSOR_OK_IMU;
   if (id_lis3mdl == LIS3MDL_WHO_AM_I_VAL) sensors_ok |= SENSOR_OK_MAG;
   if (id_lps22df == LPS22DF_WHO_AM_I_VAL) sensors_ok |= SENSOR_OK_BARO;
-  // TODO: decide what to do if the IMU is missing (refuse to arm? manual-only?)
 
   // LSM6DSO: accel + gyro at 104 Hz, default full scale
   val = LSM6DSO_ODR_104HZ;
@@ -213,7 +211,6 @@ static HAL_StatusTypeDef Read_LSM6DSO(ImuData_t *out)
   uint8_t raw[12];
 
 
-
   // Goes to non-blocking I2C wait function (waits on thread flag)
   HAL_StatusTypeDef st = I2C_Read_IT_Wait(
       LSM6DSO_ADDR,
@@ -235,25 +232,18 @@ static HAL_StatusTypeDef Read_LSM6DSO(ImuData_t *out)
   int16_t ay = (int16_t)((raw[9]  << 8) | raw[8]);
   int16_t az = (int16_t)((raw[11] << 8) | raw[10]);
 
-  // TODO: check sensor axes vs airframe axes (X forward / Y right / Z down?) and remap/negate here
   out->gx_dps = gx * LSM6DSO_GYRO_DPS_PER_LSB;
   out->gy_dps = gy * LSM6DSO_GYRO_DPS_PER_LSB;
   out->gz_dps = gz * LSM6DSO_GYRO_DPS_PER_LSB;
   out->ax_g   = ax * LSM6DSO_ACCEL_G_PER_LSB;
   out->ay_g   = ay * LSM6DSO_ACCEL_G_PER_LSB;
   out->az_g   = az * LSM6DSO_ACCEL_G_PER_LSB;
-  // TODO: gyro bias calibration at startup (average N samples while still)
 
   return HAL_OK;
 }
 
 static void Read_LIS3MDL_Mag(void)
 {
-
-
-
-
-
   uint8_t raw[6];
 
   if (I2C_Read_IT_Wait(
@@ -268,7 +258,6 @@ static void Read_LIS3MDL_Mag(void)
   mag_x = (int16_t)((raw[1] << 8) | raw[0]);
   mag_y = (int16_t)((raw[3] << 8) | raw[2]);
   mag_z = (int16_t)((raw[5] << 8) | raw[4]);
-  // TODO: scale (6842 LSB/gauss at default +-4 gauss) + hard/soft-iron calibration
 }
 
 #endif
@@ -291,11 +280,6 @@ static void Publish_Altitude(float pressure, uint32_t tick_ms)
 #if !HITL_MODE
 static void Read_LPS22DF_Baro(void)
 {
-
-
-
-
-
   uint8_t raw[5];
 
   if (I2C_Read_IT_Wait(
@@ -415,7 +399,7 @@ void Sensors_Run(void)
     }
     else
     {
-        // Resynchronize if we missed the deadline
+        // resynchronize if we missed the deadline
         next_wake = now;
     }
 
