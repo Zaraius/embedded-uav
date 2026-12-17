@@ -44,7 +44,7 @@
 #define RC_FAILSAFE_MS       500      // no RC frame for this long -> failsafe outputs
 
 // HITL Simulation
-#define HITL_MODE           1
+#define HITL_MODE           0
 #define HITL_VIRTUAL_RC  0
 #define HITL_PHYSICAL_SERVOS 1
 
@@ -268,7 +268,7 @@ volatile uint32_t count_RC_in = 0;
 volatile int      last_throttle = 0;
 volatile int      last_raw_throttle = 0;
 RCInput           last_rc;
-ImuData_t         last_imu;
+volatile ImuData_t         last_imu;
 ServoOut          last_out;
 
 uint8_t id_lsm6dso = 0;
@@ -616,16 +616,16 @@ int main(void)
 
   /* Create the queue(s) */
   /* creation of ppmFrameQueue */
-  ppmFrameQueueHandle = osMessageQueueNew (1, sizeof(uint16_t), &ppmFrameQueue_attributes);
+  ppmFrameQueueHandle = osMessageQueueNew (1, sizeof(PpmFrame_t), &ppmFrameQueue_attributes);
 
   /* creation of imuDataQueue */
-  imuDataQueueHandle = osMessageQueueNew (1, sizeof(uint16_t), &imuDataQueue_attributes);
+  imuDataQueueHandle = osMessageQueueNew (1, sizeof(ImuData_t), &imuDataQueue_attributes);
 
   /* creation of rcInputQueue */
-  rcInputQueueHandle = osMessageQueueNew (1, sizeof(uint16_t), &rcInputQueue_attributes);
+  rcInputQueueHandle = osMessageQueueNew (1, sizeof(RCInput), &rcInputQueue_attributes);
 
   /* creation of telemetryQueue */
-  telemetryQueueHandle = osMessageQueueNew (64, sizeof(uint16_t), &telemetryQueue_attributes);
+  telemetryQueueHandle = osMessageQueueNew (64, sizeof(Telemetry_t), &telemetryQueue_attributes);
 
   /* USER CODE BEGIN RTOS_QUEUES */
   // Item sizes above come from the .ioc. If CubeMX regenerates them back to
