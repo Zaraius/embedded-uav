@@ -46,6 +46,7 @@
 // HITL Simulation
 #define HITL_MODE           1
 #define HITL_VIRTUAL_RC  1
+#define HITL_PHYSICAL_SERVOS 1
 
 #define HITL_TYPE_SENSOR  0x3C
 #define HITL_TYPE_RC      0x3D
@@ -565,16 +566,19 @@ int main(void)
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
 
-#if !HITL_MODE
-  servo_init();                               // TIM3: surfaces to neutral
-  HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2);   // TIM2: ESC
-  RCPWM_Throttle(0);
-  Sensors_Init();
+/* Initialize physical control surfaces */
+#if !HITL_MODE || HITL_PHYSICAL_SERVOS
+    servo_init();
+#endif
 
-  // Hold minimum throttle so the ESC arms.
-  // Must stay before osKernelInitialize(): FreeRTOS masks interrupts from the
-  // first kernel call until the scheduler starts, which would stall HAL_Delay.
-  HAL_Delay(5000);
+/* Initialize physical propulsion and sensors */
+#if !HITL_MODE
+    HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2);
+    RCPWM_Throttle(0);
+
+    Sensors_Init();
+
+    HAL_Delay(5000);
 #endif
 
   /* USER CODE END 2 */
@@ -1582,13 +1586,22 @@ void StartFlightControlTask(void *argument)
       * 6. Physical actuator outputs
       * ========================================== */
 
-    #if !HITL_MODE
+#if !HITL_MODE || HITL_PHYSICAL_SERVOS
 
-    // Call your physical servo output function here.
+    servo_set(
+        out.left_aileron,
+        out.right_aileron,
+        out.left_vtail,
+        out.right_vtail
+    );
+
+#endif
+
+#if !HITL_MODE
 
     RCPWM_Throttle(throttle);
 
-    #endif
+#endif
 
     /* ==========================================
       * 7. Construct and publish telemetry
