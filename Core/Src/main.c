@@ -133,6 +133,7 @@
 
 /* ---- Attitude / stabilization ---- */
 #define RAD_TO_DEG           57.2957795f
+#define ROLL_MOUNT_BIAS_DEG  1.75f
 #define COMP_FILTER_ALPHA    0.95f    // 95% gyro / 5% accel; shorten only after flight logs
 
 // Cap target angles so we don't flip the plane
@@ -1353,7 +1354,8 @@ static void Update_Attitude_Complementary(ImuData_t *imu, float dt)
   static uint8_t initialized = 0;
 
   // Accel convention: level roll is zero, positive roll is +Y toward down.
-  float accel_roll = atan2f(imu->ay_g, imu->az_g) * RAD_TO_DEG;
+  float accel_roll = atan2f(imu->ay_g, imu->az_g) * RAD_TO_DEG
+                    - ROLL_MOUNT_BIAS_DEG;
 
   float accel_pitch = atan2f(
       imu->ax_g,
