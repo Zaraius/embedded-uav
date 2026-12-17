@@ -42,6 +42,13 @@
 #define MIN_PULSE_US         900
 #define MAX_PULSE_US         2100
 #define RC_FAILSAFE_MS       500      // no RC frame for this long -> failsafe outputs
+#define RC_FAILSAFE_AUX_US     1500U
+#define RC_FAILSAFE_AUX_TOL_US  100U
+
+#define TELEM_WATCHDOG 0U
+#define TELEM_FAILSAFE 1U
+#define TELEM_ARM 2U
+#define TELEM_HOLD 3U
 
 // HITL Simulation
 #define HITL_MODE           0
@@ -574,7 +581,6 @@ int main(void)
   MX_TIM2_Init();
   MX_TIM3_Init();
   MX_USART2_UART_Init();
-  MX_IWDG_Init();
   /* USER CODE BEGIN 2 */
 
 /* Initialize physical control surfaces */
@@ -708,7 +714,11 @@ if (hitlTxQueueHandle == NULL)
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
-  /* add events, ... */
+
+
+  // Initialize watchdog before starting RTOS
+  MX_IWDG_Init();
+
   /* USER CODE END RTOS_EVENTS */
 
   /* Initialize leds */
@@ -1477,9 +1487,17 @@ void StartFlightControlTask(void *argument)
     uint32_t alt_age_ms = have_alt
         ? now - alt.tick_ms
         : UINT32_MAX;
+    
+    // aux1 too close to RC_FAILSAFE_AUX_US indicates failsafe output from the receiver
+    uint8_t receiver_failsafe =
+      have_rc &&
+      rc.aux1 >= (RC_FAILSAFE_AUX_US - RC_FAILSAFE_AUX_TOL_US) &&
+      rc.aux1 <= (RC_FAILSAFE_AUX_US + RC_FAILSAFE_AUX_TOL_US);
 
     rc_data_valid =
-        have_rc && rc_age_ms < RC_FAILSAFE_MS;
+      have_rc &&
+      rc_age_ms < RC_FAILSAFE_MS &&
+      !receiver_failsafe;
 
     imu_data_valid =
         have_imu &&
@@ -1665,11 +1683,16 @@ void StartFlightControlTask(void *argument)
     Telemetry_t t = {0};
 
     t.imu = imu;
-    t.rc = cmd;
+    //t.rc = cmd;
+    t.rc = rc; // transmit raw RC input
     t.servos = out;
     t.throttle_pct = throttle;
     t.stab_active = stab_active;
     t.link_ok = rc_data_valid;
+    t.extra_data |= (!!watchdog_reset) << TELEM_WATCHDOG;
+    t.extra_data |= (!!failsafe_required) << TELEM_FAILSAFE;
+    t.extra_data |= (!!armed) << TELEM_ARM;
+    t.extra_data |= (!!alt_hold_active) << TELEM_HOLD;
 
     #if HITL_MODE
 
@@ -1959,9 +1982,6 @@ void StartUARTTxTask(void *argument)
         &packet,
         sizeof(packet)
     );
-
-    // Clear trailing struct padding byte
-    uart_tx_buffer[sizeof(uart_tx_buffer) - 1] = 0;
 
     // Clear any previous completion flag
     osThreadFlagsClear(UART_TX_DONE);

@@ -47,6 +47,7 @@ typedef struct
   uint8_t   throttle_pct;
   uint8_t   stab_active;   /* 1 = FBWA engaged, 0 = manual passthrough */
   uint8_t   link_ok;       /* 0 = RC failsafe active */
+  uint8_t extra_data; // watchdog, armed, alt hold, failsafe, on offsets 0, 1, 2, 3
 } Telemetry_t;
 
 typedef struct

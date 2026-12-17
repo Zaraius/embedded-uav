@@ -8,16 +8,21 @@ import struct
 import time
 import threading
 
+HITL_MODE = True
+VIRTUAL_RC = False
 
 state_lock = threading.Lock()
 
 latest_state = None
 stop_event = threading.Event()
 
-VIRTUAL_RC = True
-
 STICK_DEFLECTION = 500  # PWM deviation from neutral
 THROTTLE_STEP = 50      # 5% per key press
+
+TELEM_WATCHDOG = 0
+TELEM_FAILSAFE = 1
+TELEM_ARM      = 2
+TELEM_HOLD     = 3
 
 rc_lock = threading.Lock()
 
@@ -150,12 +155,12 @@ def capture_state():
         "y": (lat - lat0) * 111320
     }
 
-SERIAL_PORT = "/dev/tty.usbmodem212103"
+SERIAL_PORT = "/dev/tty.usbmodem12103"
 BAUD_RATE = 115200
 
 SENTINEL = b"\xAA\x55"  # Change to match firmware
 
-PACKET_FORMAT = "<8fI6HI4H3Bx"
+PACKET_FORMAT = "<8fI6HI4H4B"
 PACKET_SIZE = struct.calcsize(PACKET_FORMAT)
 
 RC_SENTINEL = b"\xA5\x5A\xC3\x3D"
@@ -188,7 +193,7 @@ FIELD_NAMES = [
     "left_vtail", "right_vtail",
 
     # Other
-    "throttle_pct", "stab_active", "link_ok"
+    "throttle_pct", "stab_active", "link_ok", "extra_data"
 ]
 
 def send_rc_packet(
@@ -247,6 +252,13 @@ def read_telemetry():
         values = struct.unpack(PACKET_FORMAT, payload)
 
         latest = dict(zip(FIELD_NAMES, values))
+
+        extra = latest["extra_data"]
+
+        latest["watchdog_reset"]   = (extra >> TELEM_WATCHDOG) & 1
+        latest["failsafe_active"]   = (extra >> TELEM_FAILSAFE) & 1
+        latest["armed"]            = (extra >> TELEM_ARM) & 1
+        latest["alt_hold_active"]   = (extra >> TELEM_HOLD) & 1
 
         del rx_buffer[:frame_size]
 
@@ -453,7 +465,7 @@ plt.tight_layout(rect=[0, 0, 0.77, 0.94])
 telemetry_text = fig.text(
     0.79, 0.88,
     "Waiting for telemetry...",
-    fontsize=11,
+    fontsize=9,
     fontfamily="monospace",
     verticalalignment="top"
 )
@@ -463,6 +475,19 @@ def update_telemetry_panel(packet):
         return
 
     text = (
+        "IMU MEASUREMENTS\n"
+        "---------------------\n"
+        f"Roll:       {packet['roll_deg']:7.2f} deg\n"
+        f"Pitch:      {packet['pitch_deg']:7.2f} deg\n"
+        "\n"
+        f"Accel X:    {packet['ax_g']:7.3f} g\n"
+        f"Accel Y:    {packet['ay_g']:7.3f} g\n"
+        f"Accel Z:    {packet['az_g']:7.3f} g\n"
+        "\n"
+        f"Gyro X:     {packet['gx_dps']:7.2f} d/s\n"
+        f"Gyro Y:     {packet['gy_dps']:7.2f} d/s\n"
+        f"Gyro Z:     {packet['gz_dps']:7.2f} d/s\n"
+        "\n"
         "RC INPUTS (us)\n"
         "---------------------\n"
         f"Roll:       {packet['rc_roll']:4d}\n"
@@ -484,6 +509,7 @@ def update_telemetry_panel(packet):
         f"Throttle:   {packet['throttle_pct']:3d}%\n"
         f"Stabilize:  {'ON' if packet['stab_active'] else 'OFF'}\n"
         f"RC Link:    {'OK' if packet['link_ok'] else 'LOST'}\n"
+        f"WDG Reset:  {'YES' if packet['watchdog_reset'] else 'NO'}\n"
     )
 
     telemetry_text.set_text(text)
@@ -521,12 +547,30 @@ def update(frame):
 
     rc = get_virtual_rc()
 
-    fig.suptitle(
-        f"HITL | "
-        f"Arm switch: {'ON' if rc['aux1'] > 1500 else 'OFF'} | "
-        f"Mode: {'ALT HOLD' if rc['aux2'] > 1500 else 'STAB'} | "
-        f"Throttle: {(rc['throttle'] - 1000) / 10:.0f}%"
+    # fig.suptitle(
+    #     f"HITL | "
+    #     f"Arm switch: {'ON' if rc['aux1'] > 1500 else 'OFF'} | "
+    #     f"Mode: {'ALT HOLD' if rc['aux2'] > 1500 else 'STAB'} | "
+    #     f"Throttle: {(rc['throttle'] - 1000) / 10:.0f}%"
+    # )
+
+    packet = snapshot["telemetry"]
+
+    mode = (
+        "ALT HOLD" if packet["alt_hold_active"]
+        else "STAB" if packet["stab_active"]
+        else "MANUAL"
     )
+
+    if packet is not None:
+        fig.suptitle(
+            f"HITL | "
+            f"RC: {'VIRTUAL' if VIRTUAL_RC else 'PHYSICAL'} | "
+            f"Armed: {'YES' if packet['armed'] else 'NO'} | "
+            f"Mode: {mode} | "
+            f"Throttle: {packet['throttle_pct']}% | "
+            f"Failsafe: {'ACTIVE' if packet['failsafe_active'] else 'OFF'}"
+        )
 
     ax_path.relim()
     ax_path.autoscale_view()
