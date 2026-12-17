@@ -53,7 +53,7 @@
 // HITL Simulation
 #define HITL_MODE           0
 #define HITL_VIRTUAL_RC  0
-#define HITL_PHYSICAL_SERVOS 1
+#define HITL_PHYSICAL_SERVOS 0
 
 #define HITL_TYPE_SENSOR  0x3C
 #define HITL_TYPE_RC      0x3D

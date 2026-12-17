@@ -8,7 +8,7 @@ import struct
 import time
 import threading
 
-HITL_MODE = True
+HITL_MODE = False
 VIRTUAL_RC = False
 
 state_lock = threading.Lock()
