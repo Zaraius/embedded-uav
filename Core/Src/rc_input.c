@@ -15,6 +15,7 @@ extern TIM_HandleTypeDef htim1;
 
 volatile uint32_t count_RC_in = 0;
 
+/** Start the physical PPM capture when virtual RC is disabled. */
 void RCInput_Init(void)
 {
 #if !HITL_VIRTUAL_RC
@@ -45,6 +46,7 @@ static uint8_t  ppm_synced = 0;
   * numerically >= configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY (5 by default in Cube).
   * Tick "Uses FreeRTOS functions" for TIM1 CC in the NVIC settings.
   */
+/** Decode each captured PPM interval and queue complete frames. */
 void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
 {
   if (htim->Instance != TIM1 ||
@@ -87,6 +89,7 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
   }
 }
 
+/** Map receiver channel order into the named RC input fields. */
 static RCInput RC_FromPpm(const PpmFrame_t *frame)
 {
   // Positional initializer: order must match the RCInput fields in receiver.h
@@ -98,6 +101,7 @@ static RCInput RC_FromPpm(const PpmFrame_t *frame)
 }
 #endif
 
+/** Read physical or virtual RC frames and publish the latest command. */
 void RCInput_Run(void)
 {
   RCInput rc;

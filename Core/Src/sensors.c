@@ -62,6 +62,7 @@ extern I2C_HandleTypeDef hi2c1;
 #define I2C_READ_ERROR (1U << 1)
 #define I2C_READ_FLAGS (I2C_READ_DONE | I2C_READ_ERROR)
 
+/** Keep an angle within the usual -180 to 180 degree range. */
 static float Wrap180(float angle)
 {
   while (angle > 180.0f) angle -= 360.0f;
@@ -92,6 +93,7 @@ volatile uint32_t i2c_read_timeouts = 0;
 volatile uint32_t i2c_start_errors = 0;
 
 // Lightweight I2C callbacks
+/** Wake the sensor task after an I2C read finishes. */
 void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
 {
     if (hi2c->Instance == I2C1 && imuReadingHandle != NULL)
@@ -100,6 +102,7 @@ void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
     }
 }
 
+/** Tell the sensor task that an I2C transaction failed. */
 void HAL_I2C_ErrorCallback(I2C_HandleTypeDef *hi2c)
 {
     if (hi2c->Instance == I2C1 && imuReadingHandle != NULL)
@@ -108,10 +111,7 @@ void HAL_I2C_ErrorCallback(I2C_HandleTypeDef *hi2c)
     }
 }
 
-/**
-  * One-time sensor setup: check WHO_AM_I and write config registers.
-  * Called once from main() before the scheduler starts (used to be done on every loop iteration).
-  */
+/** Check the connected sensors and configure their sample rates. */
 void Sensors_Init(void)
 {
   uint8_t val;
@@ -141,6 +141,7 @@ void Sensors_Init(void)
 
 
 #if !HITL_MODE
+/** Start a non-blocking I2C read and wait briefly for its result. */
 static HAL_StatusTypeDef I2C_Read_IT_Wait(
     uint16_t addr,
     uint16_t reg,
@@ -201,10 +202,7 @@ static HAL_StatusTypeDef I2C_Read_IT_Wait(
     return HAL_OK;
 }
 
-/**
-  * Read gyro + accel in one 12-byte burst and scale to g / dps.
-  * Register order from 0x22: gyro X,Y,Z then accel X,Y,Z (little endian).
-  */
+/** Read the IMU and convert its raw values to g and degrees per second. */
 static HAL_StatusTypeDef Read_LSM6DSO(ImuData_t *out)
 {
   uint8_t raw[12];
@@ -241,6 +239,7 @@ static HAL_StatusTypeDef Read_LSM6DSO(ImuData_t *out)
   return HAL_OK;
 }
 
+/** Read the magnetometer and store its three raw axes. */
 static void Read_LIS3MDL_Mag(void)
 {
   uint8_t raw[6];
@@ -261,6 +260,7 @@ static void Read_LIS3MDL_Mag(void)
 
 #endif
 
+/** Convert pressure to altitude and publish a valid reading. */
 static void Publish_Altitude(float pressure, uint32_t tick_ms)
 {
     if (!isfinite(pressure) || pressure <= 0.0f)
@@ -277,6 +277,7 @@ static void Publish_Altitude(float pressure, uint32_t tick_ms)
 }
 
 #if !HITL_MODE
+/** Read pressure and temperature from the barometer. */
 static void Read_LPS22DF_Baro(void)
 {
   uint8_t raw[5];
@@ -300,10 +301,7 @@ static void Read_LPS22DF_Baro(void)
 }
 #endif
 
-/**
-  * Complementary filter: integrate gyro, pull slowly toward the accel's gravity
-  * vector. Writes roll_deg / pitch_deg into the sample.
-  */
+/** Update roll and pitch by combining gyro integration with accelerometer tilt. */
 static void Update_Attitude_Complementary(ImuData_t *imu, float dt)
 {
   static float est_roll = 0.0f;
@@ -340,6 +338,7 @@ static void Update_Attitude_Complementary(ImuData_t *imu, float dt)
   imu->pitch_deg = est_pitch;
 }
 
+/** Read sensors on schedule and publish the latest measurements. */
 void Sensors_Run(void)
 {
   ImuData_t imu = {0};

@@ -24,6 +24,7 @@ volatile uint32_t dbg_tx_busy = 0;
 volatile uint32_t dbg_tx_error = 0;
 volatile uint32_t dbg_tx_complete = 0;
 
+/** Wake the telemetry task when the UART DMA transfer completes. */
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 {
     if (huart->Instance == USART2 &&
@@ -33,6 +34,7 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
     }
 }
 
+/** Add the telemetry header and start a DMA transmission. */
 static HAL_StatusTypeDef StartTransmission(const Telemetry_t *packet)
 {
     uart_tx_buffer[0] = 0xAA;
@@ -42,6 +44,7 @@ static HAL_StatusTypeDef StartTransmission(const Telemetry_t *packet)
     return HAL_UART_Transmit_DMA(&huart2, uart_tx_buffer, sizeof(uart_tx_buffer));
 }
 
+/** Send queued telemetry packets over UART without blocking the control loop. */
 void Telemetry_Run(void)
 {
     Telemetry_t packet;

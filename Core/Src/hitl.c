@@ -24,6 +24,7 @@ static volatile uint32_t hitl_rx_errors = 0;
 static volatile uint32_t hitl_rx_dropped = 0;
 static volatile uint32_t hitl_rx_overruns = 0;
 
+/** Wake the HITL task when new UART bytes arrive. */
 void HAL_UARTEx_RxEventCallback(
     UART_HandleTypeDef *huart,
     uint16_t Size)
@@ -36,6 +37,7 @@ void HAL_UARTEx_RxEventCallback(
     }
 }
 
+/** Wake the HITL task so it can restart a failed UART receive. */
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
     if (huart->Instance == USART2 &&
@@ -47,6 +49,7 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 
 #if HITL_VIRTUAL_RC
 
+/** Validate and queue a virtual RC command received from the simulator. */
 static void Publish_VirtualRC(const uint8_t *payload)
 {
     RCInput rc;
@@ -82,6 +85,7 @@ typedef struct
     uint8_t matched, type;
 } Parser;
 
+/** Send a parsed HITL packet to the queue that owns its data type. */
 static void DispatchPacket(uint8_t type, const uint8_t *payload)
 {
     if (type == HITL_TYPE_SENSOR)
@@ -100,6 +104,7 @@ static void DispatchPacket(uint8_t type, const uint8_t *payload)
 #endif
 }
 
+/** Feed one UART byte into the small HITL frame parser. */
 static void ParseByte(Parser *p, uint8_t byte)
 {
     static const uint8_t prefix[] = {0xA5, 0x5A, 0xC3};
@@ -134,6 +139,7 @@ static void ParseByte(Parser *p, uint8_t byte)
     }
 }
 
+/** Start receiving HITL bytes into the circular DMA buffer. */
 static void StartReception(void)
 {
     if (HAL_UARTEx_ReceiveToIdle_DMA(&huart2, uart_rx_dma_buffer,
@@ -144,6 +150,7 @@ static void StartReception(void)
     }
 }
 
+/** Drain the HITL UART buffer and dispatch complete packets. */
 void HITL_Run(void)
 {
     if (!HITL_MODE)

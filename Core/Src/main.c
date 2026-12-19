@@ -183,10 +183,7 @@ void RCPWM_Throttle(uint8_t throttle);
 
 /* USER CODE END 0 */
 
-/**
-  * @brief  The application entry point.
-  * @retval int
-  */
+/** Initialize the board, create the RTOS objects, and start the scheduler. */
 int main(void)
 {
 
@@ -333,10 +330,7 @@ int main(void)
   /* USER CODE END 3 */
 }
 
-/**
-  * @brief System Clock Configuration
-  * @retval None
-  */
+/** Configure the MCU clocks used by the application. */
 void SystemClock_Config(void)
 {
   RCC_OscInitTypeDef RCC_OscInitStruct = {0};
@@ -381,11 +375,7 @@ void SystemClock_Config(void)
   }
 }
 
-/**
-  * @brief I2C1 Initialization Function
-  * @param None
-  * @retval None
-  */
+/** Initialize I2C1 for the onboard sensors. */
 static void MX_I2C1_Init(void)
 {
 
@@ -415,11 +405,7 @@ static void MX_I2C1_Init(void)
 
 }
 
-/**
-  * @brief IWDG Initialization Function
-  * @param None
-  * @retval None
-  */
+/** Configure the watchdog used to recover from a stuck flight loop. */
 static void MX_IWDG_Init(void)
 {
 
@@ -443,11 +429,7 @@ static void MX_IWDG_Init(void)
 
 }
 
-/**
-  * @brief TIM1 Initialization Function
-  * @param None
-  * @retval None
-  */
+/** Configure TIM1 to capture incoming PPM pulses. */
 static void MX_TIM1_Init(void)
 {
 
@@ -518,11 +500,7 @@ static void MX_TIM1_Init(void)
 
 }
 
-/**
-  * @brief TIM2 Initialization Function
-  * @param None
-  * @retval None
-  */
+/** Configure TIM2 for the propulsion PWM output. */
 static void MX_TIM2_Init(void)
 {
 
@@ -567,11 +545,7 @@ static void MX_TIM2_Init(void)
 
 }
 
-/**
-  * @brief TIM3 Initialization Function
-  * @param None
-  * @retval None
-  */
+/** Configure TIM3 for the four servo PWM outputs. */
 static void MX_TIM3_Init(void)
 {
 
@@ -638,11 +612,7 @@ static void MX_TIM3_Init(void)
 
 }
 
-/**
-  * @brief USART2 Initialization Function
-  * @param None
-  * @retval None
-  */
+/** Configure USART2 for telemetry and HITL traffic. */
 static void MX_USART2_UART_Init(void)
 {
 
@@ -671,9 +641,7 @@ static void MX_USART2_UART_Init(void)
 
 }
 
-/**
-  * Enable DMA controller clock
-  */
+/** Enable the DMA controller and its UART interrupts. */
 static void MX_DMA_Init(void)
 {
 
@@ -690,11 +658,7 @@ static void MX_DMA_Init(void)
 
 }
 
-/**
-  * @brief GPIO Initialization Function
-  * @param None
-  * @retval None
-  */
+/** Enable the GPIO port clocks used by the board. */
 static void MX_GPIO_Init(void)
 {
   /* USER CODE BEGIN MX_GPIO_Init_1 */
@@ -714,7 +678,7 @@ static void MX_GPIO_Init(void)
 
 /* USER CODE BEGIN 4 */
 
-// 0-100% = 1000-2000 us on esc
+/** Set the ESC pulse width from a throttle percentage. */
 void RCPWM_Throttle(uint8_t throttle)
 {
   if (throttle > 100)
@@ -727,13 +691,7 @@ void RCPWM_Throttle(uint8_t throttle)
 
 /* USER CODE END 4 */
 
-/* USER CODE BEGIN Header_StartDefaultTask */
-/**
-  * @brief  Function implementing the defaultTask thread.
-  * @param  argument: Periodically monitor stack usage
-  * @retval None
-  */
-/* USER CODE END Header_StartDefaultTask */
+/** Periodically monitor task stack usage. */
 void StartDefaultTask(void *argument)
 {
   /* USER CODE BEGIN 5 */
@@ -748,13 +706,7 @@ void StartDefaultTask(void *argument)
   /* USER CODE END 5 */
 }
 
-/* USER CODE BEGIN Header_StartFlightControlTask */
-/**
-* @brief Function implementing the flightControl thread.
-* @param argument: Not used
-* @retval None
-*/
-/* USER CODE END Header_StartFlightControlTask */
+/** Start the flight-control task. */
 void StartFlightControlTask(void *argument)
 {
   /* USER CODE BEGIN StartFlightControlTask */
@@ -763,13 +715,7 @@ void StartFlightControlTask(void *argument)
   /* USER CODE END StartFlightControlTask */
 }
 
-/* USER CODE BEGIN Header_StartIMUReadTask */
-/**
-* @brief Function implementing the imuReading thread.
-* @param argument: Not used
-* @retval None
-*/
-/* USER CODE END Header_StartIMUReadTask */
+/** Start the IMU and sensor-reading task. */
 void StartIMUReadTask(void *argument)
 {
   /* USER CODE BEGIN StartIMUReadTask */
@@ -778,13 +724,7 @@ void StartIMUReadTask(void *argument)
   /* USER CODE END StartIMUReadTask */
 }
 
-/* USER CODE BEGIN Header_StartRCInputTask */
-/**
-* @brief Function implementing the rcInput thread.
-* @param argument: Not used
-* @retval None
-*/
-/* USER CODE END Header_StartRCInputTask */
+/** Start the RC input task. */
 void StartRCInputTask(void *argument)
 {
   /* USER CODE BEGIN StartRCInputTask */
@@ -793,13 +733,7 @@ void StartRCInputTask(void *argument)
   /* USER CODE END StartRCInputTask */
 }
 
-/* USER CODE BEGIN Header_StartUARTTxTask */
-/**
-* @brief Function implementing the uartTxTask thread.
-* @param argument: Not used
-* @retval None
-*/
-/* USER CODE END Header_StartUARTTxTask */
+/** Start the UART telemetry task. */
 void StartUARTTxTask(void *argument)
 {
   /* USER CODE BEGIN StartUARTTxTask */
@@ -808,13 +742,7 @@ void StartUARTTxTask(void *argument)
   /* USER CODE END StartUARTTxTask */
 }
 
-/* USER CODE BEGIN Header_StartHITLRx */
-/**
-* @brief Function implementing the hitlRx thread.
-* @param argument: Not used
-* @retval None
-*/
-/* USER CODE END Header_StartHITLRx */
+/** Start the HITL receive task. */
 void StartHITLRx(void *argument)
 {
   /* USER CODE BEGIN StartHITLRx */
@@ -823,14 +751,7 @@ void StartHITLRx(void *argument)
   /* USER CODE END StartHITLRx */
 }
 
-/**
-  * @brief  Period elapsed callback in non blocking mode
-  * @note   This function is called  when TIM6 interrupt took place, inside
-  * HAL_TIM_IRQHandler(). It makes a direct call to HAL_IncTick() to increment
-  * a global variable "uwTick" used as application time base.
-  * @param  htim : TIM handle
-  * @retval None
-  */
+/** Advance the HAL tick when the time-base timer fires. */
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
   /* USER CODE BEGIN Callback 0 */
@@ -845,10 +766,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
   /* USER CODE END Callback 1 */
 }
 
-/**
-  * @brief  This function is executed in case of error occurrence.
-  * @retval None
-  */
+/** Stop the system if a hardware initialization error occurs. */
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
@@ -860,13 +778,7 @@ void Error_Handler(void)
   /* USER CODE END Error_Handler_Debug */
 }
 #ifdef USE_FULL_ASSERT
-/**
-  * @brief  Reports the name of the source file and the source line number
-  *         where the assert_param error has occurred.
-  * @param  file: pointer to the source file name
-  * @param  line: assert_param error line source number
-  * @retval None
-  */
+/** Report the source location of a failed full-assert check. */
 void assert_failed(uint8_t *file, uint32_t line)
 {
   /* USER CODE BEGIN 6 */

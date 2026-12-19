@@ -36,6 +36,7 @@ static const RCInput rc_failsafe = {
   .roll = 1500, .pitch = 1500, .yaw = 1500, .throttle = 1000
 };
 
+/** Limit a value to the supplied range. */
 static float Clamp(float x, float min, float max)
 {
     if (x < min) return min;
@@ -43,6 +44,7 @@ static float Clamp(float x, float min, float max)
     return x;
 }
 
+/** Convert a 1000-2000 us command into a -1 to 1 value. */
 static float PWM_ToNormalized(uint16_t pwm)
 {
     return Clamp(
@@ -51,12 +53,14 @@ static float PWM_ToNormalized(uint16_t pwm)
     );
 }
 
+/** Convert a normalized command back into a PWM value. */
 static uint16_t Normalized_ToPWM(float u)
 {
     u = Clamp(u, -1.0f, 1.0f);
     return (uint16_t)(1500.0f + 500.0f * u);
 }
 
+/** Keep an angle within the usual -180 to 180 degree range. */
 static float Wrap180(float angle)
 {
     while (angle > 180.0f) angle -= 360.0f;
@@ -64,6 +68,7 @@ static float Wrap180(float angle)
     return angle;
 }
 
+/** Convert an RC throttle pulse into a percentage. */
 static uint8_t Throttle_FromRC(uint16_t pulse_us)
 {
   int32_t pct = ((int32_t)pulse_us - 1000) / 10;
@@ -72,6 +77,7 @@ static uint8_t Throttle_FromRC(uint16_t pulse_us)
   return (uint8_t)pct;
 }
 
+/** Pull any new RC, IMU, and altitude samples into the state. */
 static void ReadInputs(FlightState *s)
 {
     if (osMessageQueueGet(
@@ -96,6 +102,7 @@ static void ReadInputs(FlightState *s)
     }
 }
 
+/** Mark each input valid only while its timestamp is still fresh. */
 static void CheckFreshness(FlightState *s)
 {
     uint32_t now = HAL_GetTick();
@@ -137,6 +144,7 @@ static void CheckFreshness(FlightState *s)
         isfinite(s->alt.altitude_m);
 }
 
+/** Apply the arm switch and low-throttle safety checks. */
 static void UpdateArming(FlightState *s)
 {
     if (!rc_data_valid)
@@ -164,6 +172,7 @@ static void UpdateArming(FlightState *s)
     }
 }
 
+/** Choose manual, stabilization, altitude hold, or failsafe behavior. */
 static void SelectMode(FlightState *s)
 {
     s->cmd = rc_data_valid ? s->rc : rc_failsafe;
@@ -212,6 +221,7 @@ static void SelectMode(FlightState *s)
     s->alt_hold_active = alt_hold_next;
 }
 //fbwa
+/** Turn attitude errors into roll and pitch commands. */
 static void ApplyStabilization(FlightState *s)
 {
     if (s->stab_active)
@@ -258,6 +268,7 @@ static void ApplyStabilization(FlightState *s)
     }
 }
 
+/** Apply failsafe and disarmed overrides to the control command. */
 static void ApplyOverrides(FlightState *s)
 {
     if (s->failsafe_required)
@@ -274,6 +285,7 @@ static void ApplyOverrides(FlightState *s)
     }
 }
 
+/** Mix the command and write it to the servos and motor. */
 static void WriteOutputs(FlightState *s)
 {
     // Mix and convert final commands
@@ -300,6 +312,7 @@ static void WriteOutputs(FlightState *s)
 #endif
 }
 
+/** Package the current flight state and queue it for telemetry. */
 static void PublishTelemetry(FlightState *s)
 {
     Telemetry_t t = {0};
@@ -339,6 +352,7 @@ static void PublishTelemetry(FlightState *s)
     last_throttle = s->throttle;
 }
 
+/** Run the fixed-rate flight-control loop. */
 void FlightControl_Run(void)
 {
     FlightState state = {0};

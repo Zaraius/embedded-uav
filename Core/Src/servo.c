@@ -9,6 +9,7 @@ ServoCalibration servo_calibration[SERVO_COUNT] = {
     [SERVO_RIGHT_RUDDERVATOR] = {1100, 2000, 1500, 0}
 };
 
+/** Keep a servo pulse inside its calibrated limits. */
 static uint16_t clamp_pulse(uint16_t pulse, ServoIndex servo)
 {
     if (pulse < servo_calibration[servo].min_us)
@@ -18,6 +19,7 @@ static uint16_t clamp_pulse(uint16_t pulse, ServoIndex servo)
     return pulse;
 }
 
+/** Turn a centered control deflection into a calibrated pulse width. */
 static uint16_t pulse_from_deflection(int32_t deflection, ServoIndex servo)
 {
     if (deflection > 500) deflection = 500;
@@ -34,6 +36,7 @@ static uint16_t pulse_from_deflection(int32_t deflection, ServoIndex servo)
     return clamp_pulse((uint16_t)pulse, servo);
 }
 
+/** Center the servos and start their PWM outputs. */
 void servo_init(void)
 {
     servo_set(servo_calibration[SERVO_LEFT_AILERON].trim_us,
@@ -47,6 +50,7 @@ void servo_init(void)
     HAL_TIM_PWM_Start(&htim3, RIGHT_RUDDERVATOR_CHANNEL);
 }
 
+/** Mix roll, pitch, and yaw commands for the four control surfaces. */
 ServoOut servo_mix(const RCInput *rc)
 {
     int32_t roll  = (int32_t)rc->roll  - 1500;
@@ -70,6 +74,7 @@ ServoOut servo_mix(const RCInput *rc)
     return out;
 }
 
+/** Write calibrated pulse widths to all servo channels. */
 void servo_set(uint16_t left_aileron,
                uint16_t right_aileron,
                uint16_t left_ruddervator,
@@ -88,6 +93,7 @@ void servo_set(uint16_t left_aileron,
                           clamp_pulse(right_ruddervator, SERVO_RIGHT_RUDDERVATOR));
 }
 
+/** Move the selected servo between its limits during a bench test. */
 ServoOut servo_test_update(uint32_t now_ms)
 {
     static uint32_t last_toggle_ms;

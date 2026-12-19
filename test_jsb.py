@@ -35,6 +35,7 @@ CONTROL_KEYS = set("adwsjlikrh") | {" ", "space"}
 
 
 def on_key_press(event):
+    """Update the virtual RC controls when a key is pressed."""
     global throttle_pwm, arm_requested, alt_hold
 
     key = (event.key or "").lower()
@@ -72,6 +73,7 @@ def on_key_press(event):
 
 
 def on_key_release(event):
+    """Remove a released key from the active control set."""
     key = (event.key or "").lower()
 
     with rc_lock:
@@ -79,6 +81,7 @@ def on_key_release(event):
 
 
 def get_virtual_rc():
+    """Build an RC command from the keys that are currently held down."""
     with rc_lock:
         roll = 1500 + STICK_DEFLECTION * (
             int("d" in pressed_keys) - int("a" in pressed_keys)
@@ -102,6 +105,7 @@ def get_virtual_rc():
         }
 
 def simulation_loop():
+    """Advance JSBSim and exchange sensor, RC, and telemetry packets."""
     global latest_state
 
     deadline = time.monotonic()
@@ -141,6 +145,7 @@ def simulation_loop():
         stop_event.set()
 
 def capture_state():
+    """Read the current aircraft state and convert distances to SI units."""
     lat = fdm["position/lat-geod-deg"]
     lon = fdm["position/long-gc-deg"]
 
@@ -204,6 +209,7 @@ def send_rc_packet(
     aux1=1000,
     aux2=1000
 ):
+    """Pack the current RC command and send it to the flight controller."""
     tick_ms = round(fdm.get_sim_time() * 1000) & 0xFFFFFFFF
 
     payload = struct.pack(
@@ -221,8 +227,7 @@ def send_rc_packet(
     ser.write(RC_SENTINEL + payload)
 
 def read_telemetry():
-    #print('f')
-    """Read available serial data and return newest complete packet."""
+    """Read serial data and return the newest complete telemetry packet."""
     incoming = ser.read(ser.in_waiting)
 
     if incoming:
@@ -273,6 +278,7 @@ SERVO_CALIBRATION = {
 
 
 def normalize_pwm(pwm, servo):
+    """Convert a servo pulse into a normalized, calibrated deflection."""
     minimum, neutral, maximum, reverse = (
         SERVO_CALIBRATION[servo]
     )
@@ -289,6 +295,7 @@ def normalize_pwm(pwm, servo):
 
 
 def apply_telemetry(packet):
+    """Apply controller telemetry to the JSBSim flight-control inputs."""
     la = normalize_pwm(packet["left_aileron"], "left_aileron")
     ra = normalize_pwm(packet["right_aileron"], "right_aileron")
 
@@ -331,6 +338,7 @@ SENSOR_SIZE = struct.calcsize(SENSOR_FORMAT)
 MAG_FIELD_NED = np.array([20.0, 0.0, 45.0])
 
 def read_magnetometer():
+    """Rotate the simulated magnetic field from NED into the body frame."""
     phi = fdm["attitude/phi-rad"]
     theta = fdm["attitude/theta-rad"]
     psi = fdm["attitude/psi-rad"]
@@ -349,6 +357,7 @@ def read_magnetometer():
     return R @ MAG_FIELD_NED
 
 def send_sensor_packet():
+    """Pack simulated sensor readings and send them to the flight controller."""
     # Accelerometer (g)
     accel = [
         fdm[f"accelerations/n-pilot-{axis}-norm"]
@@ -471,6 +480,7 @@ telemetry_text = fig.text(
 )
 
 def update_telemetry_panel(packet):
+    """Refresh the text panel with the latest flight-controller telemetry."""
     if packet is None:
         return
 
@@ -515,6 +525,7 @@ def update_telemetry_panel(packet):
     telemetry_text.set_text(text)
 
 def update(frame):
+    """Update plots and status text for one animation frame."""
     if stop_event.is_set():
         ani.event_source.stop()
         return
