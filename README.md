@@ -84,7 +84,7 @@ The `servo_test_update()` method is still in the code. We used it to move each s
 
 HITL sends simulated sensor and RC packets over UART to the Nucleo. The UART receiver and HITL tasks handle packet framing and publish the received samples to the normal flight-control queues. Our JSBSim test script, `test_jsb.py`, helped us tune the stabilization gains before testing the physical plane.
 
-To run the simulation, install JSBSim, Matplotlib, PySerial, and NumPy, and connect the computer to an STM32 board over UART.
+To run the simulation, install JSBSim, Matplotlib, PySerial, and NumPy, and connect the computer to an STM32 board over UART. Make sure to set SERIAL_PORT to your device if you get an error about could not open port.
 
 ![HITL Simulator](hitl_simulator.png)
 
